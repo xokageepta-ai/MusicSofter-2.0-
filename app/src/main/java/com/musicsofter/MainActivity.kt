@@ -31,9 +31,9 @@ class MainActivity:Activity(){
  setContentView(ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true;addView(root)})
  home()
  }
- private fun home(){screen("0.3 • Умная сортировка");val lib=library
+ private fun home(){screen("0.4 • Лаборатория звучания");val lib=library
  if(lib!=null){root.addView(label("Любимые: "+lib.likes.size+" / "+lib.total+"   •   Плейлисты: "+lib.lists.size,20f));root.addView(action("Любимые треки"){songs("Любимые треки",lib.likes){home()}});root.addView(action("Плейлисты и настройки"){playlists(lib)});root.addView(action("Предварительная сортировка"){preview(lib)})}
- val saved=vault.read()
+ root.addView(action("Анализ аудиофайла"){startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{type="audio/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)},42)});val saved=vault.read()
  if(saved!=null){root.addView(action("Синхронизировать коллекцию"){sync(saved)});root.addView(action("Выйти из аккаунта"){generation++;busy=false;vault.clear();library=null;home()})}
  else{val input=EditText(this).apply{hint="OAuth-токен";inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD;isSaveEnabled=false;setSingleLine(true)};root.addView(input);root.addView(action("Подключить Яндекс Музыку"){val key=input.text.toString().trim();if(key.isNotBlank()){(getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken,0);input.text.clear();sync(key)}})}
  root.addView(label("Только чтение. Настройки сортировки сохраняются на телефоне. Автоматическое изменение плейлистов пока отключено.",14f))
@@ -75,5 +75,12 @@ class MainActivity:Activity(){
  for(r in rows.drop(page*20).take(20)){body.addView(label(r.song.title+" — "+r.song.artist+"\n"+r.matches.joinToString("\n"){it.title+": "+it.score+" баллов • "+it.reason}.ifEmpty{"Недостаточно данных"}).apply{background=shape(panel)})}
  if(page>0)body.addView(action("Назад по списку"){page--;render()});if(page<max)body.addView(action("Далее"){page++;render()})}
  filter.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{override fun onItemSelected(p:android.widget.AdapterView<*>?,v:View?,position:Int,id:Long){page=0;render()};override fun onNothingSelected(p:android.widget.AdapterView<*>?){} };render()
+ }
+
+ override fun onActivityResult(requestCode:Int,resultCode:Int,data:android.content.Intent?){super.onActivityResult(requestCode,resultCode,data)
+ if(requestCode!=42||resultCode!=RESULT_OK)return
+ val uri=data?.data?:return
+ screen("Анализ звучания");val status=label("Декодирование аудио…");root.addView(status);root.addView(action("На главную"){home()})
+ Thread{try{val report=AudioLab.analyze(this,uri);runOnUiThread{status.text=report}}catch(e:Exception){runOnUiThread{status.text="Ошибка анализа: "+e.javaClass.simpleName}}}.start()
  }
 }
