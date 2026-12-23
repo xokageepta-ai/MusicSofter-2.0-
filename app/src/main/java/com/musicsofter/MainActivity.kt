@@ -31,8 +31,8 @@ class MainActivity:Activity(){
  setContentView(ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true;addView(root)})
  home()
  }
- private fun home(){screen("0.2 • Музыкальная коллекция");val lib=library
- if(lib!=null){root.addView(label("Любимые: "+lib.likes.size+" / "+lib.total+"   •   Плейлисты: "+lib.lists.size,20f));root.addView(action("Любимые треки"){songs("Любимые треки",lib.likes){home()}});root.addView(action("Плейлисты и настройки"){playlists(lib)})}
+ private fun home(){screen("0.3 • Умная сортировка");val lib=library
+ if(lib!=null){root.addView(label("Любимые: "+lib.likes.size+" / "+lib.total+"   •   Плейлисты: "+lib.lists.size,20f));root.addView(action("Любимые треки"){songs("Любимые треки",lib.likes){home()}});root.addView(action("Плейлисты и настройки"){playlists(lib)});root.addView(action("Предварительная сортировка"){preview(lib)})}
  val saved=vault.read()
  if(saved!=null){root.addView(action("Синхронизировать коллекцию"){sync(saved)});root.addView(action("Выйти из аккаунта"){generation++;busy=false;vault.clear();library=null;home()})}
  else{val input=EditText(this).apply{hint="OAuth-токен";inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD;isSaveEnabled=false;setSingleLine(true)};root.addView(input);root.addView(action("Подключить Яндекс Музыку"){val key=input.text.toString().trim();if(key.isNotBlank()){(getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken,0);input.text.clear();sync(key)}})}
@@ -45,7 +45,7 @@ class MainActivity:Activity(){
  }
  private fun playlists(lib:Library){screen("Плейлисты");root.addView(action("На главную"){home()});for(p in lib.lists){root.addView(action(p.title+" • "+p.songs.size+" треков"+(if(p.error!=null)" ⚠" else "")){details(lib,p)})}}
  private fun details(lib:Library,p:MusicList){screen(p.title);root.addView(action("Назад"){playlists(lib)});val key=lib.uid.toString()+"_"+p.kind
- val enabled=Switch(this).apply{text="Участвует в будущей сортировке";setTextColor(Color.WHITE);isChecked=prefs.getBoolean(key+"_enabled",false);setOnCheckedChangeListener{_,v->prefs.edit().putBoolean(key+"_enabled",v).apply()}};root.addView(enabled)
+ val enabled=Switch(this).apply{text="Участвует в сортировке";setTextColor(Color.WHITE);isChecked=prefs.getBoolean(key+"_enabled",false);setOnCheckedChangeListener{_,v->prefs.edit().putBoolean(key+"_enabled",v).apply()}};root.addView(enabled)
  root.addView(label("Описание атмосферы (локальное)"));val desc=EditText(this).apply{setText(prefs.getString(key+"_desc",p.description));hint="Какие треки сюда подходят?"};root.addView(desc)
  root.addView(action("Сохранить описание"){prefs.edit().putString(key+"_desc",desc.text.toString()).apply();Toast.makeText(this,"Сохранено на телефоне",Toast.LENGTH_SHORT).show()})
  p.error?.let{root.addView(label(it))};root.addView(action("Посмотреть треки ("+p.songs.size+")"){songs(p.title,p.songs){details(lib,p)}})
@@ -53,8 +53,27 @@ class MainActivity:Activity(){
  private fun songs(title:String,items:List<Song>,back:()->Unit){screen(title);root.addView(action("Назад",back));val search=EditText(this).apply{hint="Поиск по названию или исполнителю";setSingleLine(true)};root.addView(search);val count=label("");root.addView(count);val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};root.addView(list)
  var page=0
  fun render(){val q=search.text.toString().trim();val filtered=items.filter{it.title.contains(q,true)||it.artist.contains(q,true)};val maxPage=((filtered.size-1).coerceAtLeast(0))/50;page=page.coerceIn(0,maxPage);list.removeAllViews();count.text="Найдено: "+filtered.size+" • Страница "+(page+1)+" / "+(maxPage+1)
- for(s in filtered.drop(page*50).take(50)){list.addView(label(s.title+"\n"+s.artist+(if(s.genre.isNotBlank())" • "+s.genre else ""),15f).apply{background=shape(panel);layoutParams=LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(5)};setPadding(dp(12),dp(8),dp(12),dp(8))})}
+ for(s in filtered.drop(page*50).take(50)){list.addView(label(s.title+"\n"+s.artist+(if(s.genre.isNotBlank())" • "+Sorter.genre(s.genre) else ""),15f).apply{background=shape(panel);layoutParams=LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(5)};setPadding(dp(12),dp(8),dp(12),dp(8))})}
  if(page>0)list.addView(action("Предыдущая страница"){page--;render()});if(page<maxPage)list.addView(action("Следующая страница"){page++;render()})}
  search.addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){page=0;render()};override fun afterTextChanged(s:Editable?){} });render()
+ }
+
+ private fun preview(lib:Library){
+ val rules=lib.lists.filter{it.error==null&&prefs.getBoolean(lib.uid.toString()+"_"+it.kind+"_enabled",false)}.map{Rule(it,prefs.getString(lib.uid.toString()+"_"+it.kind+"_desc",it.description).orEmpty())}
+ screen("Предварительная сортировка");root.addView(action("На главную"){home()})
+ if(rules.isEmpty()){root.addView(label("Включи нужные плейлисты в настройках."));root.addView(action("Настроить плейлисты"){playlists(lib)});return}
+ val status=label("Анализ…");root.addView(status);val gen=++generation
+ Thread{val results=Sorter.analyze(lib.likes,rules);runOnUiThread{if(gen==generation&&status.parent==root){showResults(results)}}}.start()
+ }
+ private fun showResults(results:List<Suggestion>){
+ screen("Результаты анализа");root.addView(action("На главную"){home()})
+ root.addView(label("Проанализировано: "+results.size+" • Сильные совпадения: "+results.count{it.matches.any{m->m.score>=75}}+" • Без предложений: "+results.count{it.matches.isEmpty()}))
+ root.addView(label("Баллы — эвристика, не вероятность. Плейлисты не изменяются.",14f))
+ val filter=Spinner(this);filter.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("Все предложения","Сильные совпадения","Требуют проверки","Без предложений"));root.addView(filter)
+ val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};root.addView(body);var page=0
+ fun render(){val rows=results.filter{when(filter.selectedItemPosition){1->it.matches.any{m->m.score>=75};2->it.matches.isNotEmpty()&&it.matches.none{m->m.score>=75};3->it.matches.isEmpty();else->it.matches.isNotEmpty()}};body.removeAllViews();val max=((rows.size-1).coerceAtLeast(0))/20;page=page.coerceIn(0,max);body.addView(label("Найдено: "+rows.size+" • "+(page+1)+"/"+(max+1)))
+ for(r in rows.drop(page*20).take(20)){body.addView(label(r.song.title+" — "+r.song.artist+"\n"+r.matches.joinToString("\n"){it.title+": "+it.score+" баллов • "+it.reason}.ifEmpty{"Недостаточно данных"}).apply{background=shape(panel)})}
+ if(page>0)body.addView(action("Назад по списку"){page--;render()});if(page<max)body.addView(action("Далее"){page++;render()})}
+ filter.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{override fun onItemSelected(p:android.widget.AdapterView<*>?,v:View?,position:Int,id:Long){page=0;render()};override fun onNothingSelected(p:android.widget.AdapterView<*>?){} };render()
  }
 }
