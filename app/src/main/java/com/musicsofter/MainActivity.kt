@@ -31,7 +31,7 @@ class MainActivity:Activity(){
  setContentView(ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true;addView(root)})
  home()
  }
- private fun home(){screen("0.4 • Лаборатория звучания");val lib=library
+ private fun home(){screen("0.5 • Аудио из коллекции");val lib=library
  if(lib!=null){root.addView(label("Любимые: "+lib.likes.size+" / "+lib.total+"   •   Плейлисты: "+lib.lists.size,20f));root.addView(action("Любимые треки"){songs("Любимые треки",lib.likes){home()}});root.addView(action("Плейлисты и настройки"){playlists(lib)});root.addView(action("Предварительная сортировка"){preview(lib)})}
  root.addView(action("Анализ аудиофайла"){startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{type="audio/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)},42)});val saved=vault.read()
  if(saved!=null){root.addView(action("Синхронизировать коллекцию"){sync(saved)});root.addView(action("Выйти из аккаунта"){generation++;busy=false;vault.clear();library=null;home()})}
@@ -53,7 +53,7 @@ class MainActivity:Activity(){
  private fun songs(title:String,items:List<Song>,back:()->Unit){screen(title);root.addView(action("Назад",back));val search=EditText(this).apply{hint="Поиск по названию или исполнителю";setSingleLine(true)};root.addView(search);val count=label("");root.addView(count);val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};root.addView(list)
  var page=0
  fun render(){val q=search.text.toString().trim();val filtered=items.filter{it.title.contains(q,true)||it.artist.contains(q,true)};val maxPage=((filtered.size-1).coerceAtLeast(0))/50;page=page.coerceIn(0,maxPage);list.removeAllViews();count.text="Найдено: "+filtered.size+" • Страница "+(page+1)+" / "+(maxPage+1)
- for(s in filtered.drop(page*50).take(50)){list.addView(label(s.title+"\n"+s.artist+(if(s.genre.isNotBlank())" • "+Sorter.genre(s.genre) else ""),15f).apply{background=shape(panel);layoutParams=LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(5)};setPadding(dp(12),dp(8),dp(12),dp(8))})}
+ for(s in filtered.drop(page*50).take(50)){list.addView(label(s.title+"\n"+s.artist+(if(s.genre.isNotBlank())" • "+Sorter.genre(s.genre) else ""),15f).apply{background=shape(panel);layoutParams=LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(5)};setPadding(dp(12),dp(8),dp(12),dp(8));setOnClickListener{onlineAudio(s,back)}})}
  if(page>0)list.addView(action("Предыдущая страница"){page--;render()});if(page<maxPage)list.addView(action("Следующая страница"){page++;render()})}
  search.addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){page=0;render()};override fun afterTextChanged(s:Editable?){} });render()
  }
@@ -82,5 +82,17 @@ class MainActivity:Activity(){
  val uri=data?.data?:return
  screen("Анализ звучания");val status=label("Декодирование аудио…");root.addView(status);root.addView(action("На главную"){home()})
  Thread{try{val report=AudioLab.analyze(this,uri);runOnUiThread{status.text=report}}catch(e:Exception){runOnUiThread{status.text="Ошибка анализа: "+e.javaClass.simpleName}}}.start()
+ }
+
+ private fun onlineAudio(song:Song,back:()->Unit){
+ val token=vault.read()?:return
+ screen(song.title+" — "+song.artist)
+ val status=label("Проверка доступности аудиофрагмента…");root.addView(status);root.addView(action("Назад",back))
+ Thread{var file:java.io.File?=null
+ try{val api=MusicApi(token);val url=api.preview(song.id)
+ if(url==null){runOnUiThread{status.text="Яндекс не предоставил ссылку на аудиофрагмент для этого трека. Полная песня не запрашивалась."}}
+ else{file=java.io.File.createTempFile("preview_",".audio",cacheDir);api.downloadPreview(url,file);val report=AudioLab.analyze(this,android.net.Uri.fromFile(file));runOnUiThread{status.text=report}}
+ }catch(e:Exception){runOnUiThread{status.text="Ошибка проверки: "+(if(e is IllegalStateException)e.message else e.javaClass.simpleName)}}finally{file?.delete()}
+ }.start()
  }
 }

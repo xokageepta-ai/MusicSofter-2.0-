@@ -38,4 +38,24 @@ class MusicApi(private val token:String){
  }
  return Library(uid,likes,lists,raw.length())
  }
+
+ fun preview(id:String):String?{
+ require(id.matches(Regex("[0-9]+")))
+ val track=(request("tracks/"+id) as JSONArray).optJSONObject(0)?:return null
+ for(key in listOf("previewUrl","previewURL","preview")){
+ val value=track.opt(key)
+ val candidate=when(value){is String->value;is JSONObject->value.optString("url");else->""}
+ if(candidate.startsWith("https://"))return candidate
+ }
+ return null
+ }
+ fun downloadPreview(url:String,file:java.io.File){
+ val u=URL(url);val host=u.host.lowercase(java.util.Locale.ROOT)
+ require(u.protocol=="https"&&u.userInfo==null&&(host=="yandex.net"||host.endsWith(".yandex.net")||host=="yandex.ru"||host.endsWith(".yandex.ru")||host=="yandex.com"||host.endsWith(".yandex.com"))){"Unsupported preview host"}
+ val c=u.openConnection() as HttpsURLConnection;c.instanceFollowRedirects=false;c.connectTimeout=15000;c.readTimeout=15000
+ try{val code=c.responseCode;if(code !in 200..299)throw IllegalStateException("Preview HTTP "+code)
+ val limit=8*1024*1024
+ c.inputStream.use{input->file.outputStream().use{out->val b=ByteArray(8192);var total=0;while(true){val n=input.read(b);if(n<0)break;total+=n;if(total>limit)throw IllegalStateException("Preview too large");out.write(b,0,n)}}}
+ }finally{c.disconnect()}
+ }
 }
