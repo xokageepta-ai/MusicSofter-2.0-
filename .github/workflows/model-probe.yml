@@ -15,4 +15,4 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install tensorflow-cpu==2.16.1
-      - run: python model-probe/inspect.py
+      - run: python model-probe/probe_model.py
