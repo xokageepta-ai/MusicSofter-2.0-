@@ -31,7 +31,7 @@ class MainActivity:Activity(){
  setContentView(ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true;addView(root)})
  home()
  }
- private fun home(){screen("0.5 • Аудио из коллекции");val lib=library
+ private fun home(){screen("0.6 • Поиск аудиопревью");val lib=library
  if(lib!=null){root.addView(label("Любимые: "+lib.likes.size+" / "+lib.total+"   •   Плейлисты: "+lib.lists.size,20f));root.addView(action("Любимые треки"){songs("Любимые треки",lib.likes){home()}});root.addView(action("Плейлисты и настройки"){playlists(lib)});root.addView(action("Предварительная сортировка"){preview(lib)})}
  root.addView(action("Анализ аудиофайла"){startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{type="audio/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)},42)});val saved=vault.read()
  if(saved!=null){root.addView(action("Синхронизировать коллекцию"){sync(saved)});root.addView(action("Выйти из аккаунта"){generation++;busy=false;vault.clear();library=null;home()})}
@@ -90,7 +90,8 @@ class MainActivity:Activity(){
  val status=label("Проверка доступности аудиофрагмента…");root.addView(status);root.addView(action("Назад",back))
  Thread{var file:java.io.File?=null
  try{val api=MusicApi(token);val url=api.preview(song.id)
- if(url==null){runOnUiThread{status.text="Яндекс не предоставил ссылку на аудиофрагмент для этого трека. Полная песня не запрашивалась."}}
+ if(url==null){val match=PreviewCatalog.find(song);if(match!=null){file=java.io.File.createTempFile("preview_",".m4a",cacheDir);PreviewCatalog.download(match,file);val report=AudioLab.analyze(this,android.net.Uri.fromFile(file));runOnUiThread{status.text="Источник: iTunes • совпадение названия и исполнителя\n\n"+report};return@Thread}}
+ if(url==null){runOnUiThread{status.text="Аудиопревью не найдено ни в Яндексе, ни в каталоге iTunes. Полная песня не запрашивалась."}}
  else{file=java.io.File.createTempFile("preview_",".audio",cacheDir);api.downloadPreview(url,file);val report=AudioLab.analyze(this,android.net.Uri.fromFile(file));runOnUiThread{status.text=report}}
  }catch(e:Exception){runOnUiThread{status.text="Ошибка проверки: "+(if(e is IllegalStateException)e.message else e.javaClass.simpleName)}}finally{file?.delete()}
  }.start()
