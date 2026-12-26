@@ -13,15 +13,8 @@ edges=np.array([hz(mel(8000)*i/97) for i in range(98)])
 f=np.arange(257)*16000/512
 weights=np.array([np.maximum(0,np.minimum((f-edges[m])/(edges[m+1]-edges[m]),(edges[m+2]-f)/(edges[m+2]-edges[m+1])))*2/(edges[m+2]-edges[m]) for m in range(96)])
 reference=es.TensorflowInputMusiCNN()
-# Discogs-EffNet uses its own frontend; do not silently substitute MusiCNN.
-print("Available frontend algorithms:",[x for x in es.algorithmNames() if "TensorflowInput" in x])
-assert hasattr(es,"TensorflowInputMusiCNN")
-if not hasattr(es,"TensorflowInputVGGish"):
-    print("VGGish frontend unavailable")
-if not hasattr(es,"TensorflowInputEffnetDiscogs"):
-    print("EffNet-specific frontend unavailable; inspect installed algorithm list")
-    raise SystemExit(2)
-reference=es.TensorflowInputEffnetDiscogs()
+# Official TensorflowPredictEffnetDiscogs uses TensorflowInputMusiCNN.
+print("Reference: TensorflowInputMusiCNN")
 for name,x in signals.items():
     current=np.log10(1+10000*(weights @ np.abs(np.fft.rfft(x*(0.5-0.5*np.cos(2*np.pi*np.arange(512)/512))))**2))
     expected=np.asarray(reference(x.astype(np.float32))).reshape(-1)
@@ -29,3 +22,10 @@ for name,x in signals.items():
     if expected.shape==current.shape:
         print("max error",np.max(np.abs(expected-current)),"mean error",np.mean(np.abs(expected-current)))
         print("reference first 8",expected[:8],"android first 8",current[:8])
+
+    assert expected.shape==current.shape
+    assert np.isfinite(expected).all()
+    # Compare a symmetric Hann window as a separate candidate.
+    candidate=np.log10(1+10000*(weights @ np.abs(np.fft.rfft(x*np.hanning(512)))**2))
+    print("symmetric Hann max error",np.max(np.abs(expected-candidate)))
+    print("reference full",expected.tolist())
