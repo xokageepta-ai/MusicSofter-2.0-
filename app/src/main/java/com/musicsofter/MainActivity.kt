@@ -31,9 +31,9 @@ class MainActivity:Activity(){
  setContentView(ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true;addView(root)})
  home()
  }
- private fun home(){screen("0.8 • Deezer аудиопревью");val lib=library
+ private fun home(){screen("0.9 • Тест нейросети");val lib=library
  if(lib!=null){root.addView(label("Любимые: "+lib.likes.size+" / "+lib.total+"   •   Плейлисты: "+lib.lists.size,20f));root.addView(action("Любимые треки"){songs("Любимые треки",lib.likes){home()}});root.addView(action("Плейлисты и настройки"){playlists(lib)});root.addView(action("Предварительная сортировка"){preview(lib)})}
- root.addView(action("Анализ аудиофайла"){startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{type="audio/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)},42)});val saved=vault.read()
+ root.addView(action("Проверить нейросеть"){screen("Тест Discogs-EffNet");val status=label("Вычисление…");root.addView(status);root.addView(action("На главную"){home()});Thread{try{val report=NeuralProbe.run(this);runOnUiThread{status.text=report}}catch(e:Throwable){runOnUiThread{status.text="Ошибка: "+e.javaClass.simpleName+": "+e.message}}}.start()});root.addView(action("Анализ аудиофайла"){startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{type="audio/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)},42)});val saved=vault.read()
  if(saved!=null){root.addView(action("Синхронизировать коллекцию"){sync(saved)});root.addView(action("Выйти из аккаунта"){generation++;busy=false;vault.clear();library=null;home()})}
  else{val input=EditText(this).apply{hint="OAuth-токен";inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD;isSaveEnabled=false;setSingleLine(true)};root.addView(input);root.addView(action("Подключить Яндекс Музыку"){val key=input.text.toString().trim();if(key.isNotBlank()){(getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken,0);input.text.clear();sync(key)}})}
  root.addView(label("Только чтение. Настройки сортировки сохраняются на телефоне. Автоматическое изменение плейлистов пока отключено.",14f))
