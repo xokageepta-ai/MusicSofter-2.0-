@@ -8,7 +8,7 @@ import kotlin.math.*
 object MusicFeatures {
  private fun mel(h:Double)=if(h<1000) h/ (200.0/3) else 15+ln(h/1000)/(ln(6.4)/27)
  private fun hz(m:Double)=if(m<15) m*(200.0/3) else 1000*exp((m-15)*ln(6.4)/27)
- fun analyze(context:Context,pcm:FloatArray,rate:Int):String {
+ fun analyze(context:Context,pcm:FloatArray,rate:Int,onVector:((DoubleArray)->Unit)?=null):String {
   val start=System.nanoTime()
   val samples=FloatArray((pcm.size.toLong()*16000/rate).toInt()){i->
    val a=i*rate.toDouble()/16000;val j=a.toInt().coerceAtMost(pcm.lastIndex)
@@ -19,18 +19,18 @@ object MusicFeatures {
    val f=k*16000.0/512
    max(0.0,min((f-edges[m])/(edges[m+1]-edges[m]),(edges[m+2]-f)/(edges[m+2]-edges[m+1])))*2/(edges[m+2]-edges[m])
   }}
-  val win=DoubleArray(512){0.5-0.5*cos(2*PI*it/512)}
+  val win=DoubleArray(512){0.5-0.5*cos(2*PI*it/511)}
   val cosines=Array(257){k->DoubleArray(512){j->cos(2*PI*k*j/512)}}
   val sines=Array(257){k->DoubleArray(512){j->sin(2*PI*k*j/512)}}
-  val count=1+samples.size/256
+  val count=max(1,1+ceil((samples.size-256)/256.0).toInt())
   val bands=Array(count){i->
    val frame=DoubleArray(512){j->(samples.getOrNull(i*256+j-256)?:0f)*win[j]}
    val power=DoubleArray(257){k->var re=0.0;var im=0.0;for(j in 0 until 512){re+=frame[j]*cosines[k][j];im+=frame[j]*sines[k][j]};re*re+im*im}
    FloatArray(96){m->var v=0.0;for(k in 0..256)v+=power[k]*weights[m][k];log10(1+10000*v).toFloat()}
   }
-  val patches=max(1,1+(count-128).coerceAtLeast(0)/64).coerceAtMost(64)
+  val patches=max(1,1+(count-128).coerceAtLeast(0)/62).coerceAtMost(64)
   val input=ByteBuffer.allocateDirect(64*128*96*4).order(ByteOrder.nativeOrder())
-  for(p in 0 until 64)for(t in 0 until 128)for(m in 0 until 96)input.putFloat(bands.getOrNull(min(p,patches-1)*64+t)?.get(m)?:0f)
+  for(p in 0 until 64)for(t in 0 until 128)for(m in 0 until 96)input.putFloat(bands.getOrNull(min(p,patches-1)*62+t)?.get(m)?:0f)
   input.rewind()
   val bytes=context.assets.open("music.tflite").use{it.readBytes()}
   val model=ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).apply{put(bytes);rewind()}
@@ -42,8 +42,8 @@ object MusicFeatures {
    val b=out[idx] as ByteBuffer;b.rewind()
    val mean=DoubleArray(1280)
    repeat(patches){for(j in mean.indices){val v=b.float;check(v.isFinite());mean[j]+=v/patches}}
-   val norm=sqrt(mean.sumOf{it*it})
-   return "Discogs-EffNet • экспериментальный анализ\nФрагментов: "+patches+"\nПризнаков: 1280\nНорма вектора: "+String.format(java.util.Locale.US,"%.4f",norm)+"\nПервые 8 признаков: "+mean.take(8).joinToString(", "){String.format(java.util.Locale.US,"%.3f",it)}+"\nВремя: "+((System.nanoTime()-start)/1000000)+" мс\nПодготовка спектра ещё не сверена с эталоном."
+   val norm=sqrt(mean.sumOf{it*it});require(norm>1e-9);onVector?.invoke(DoubleArray(1280){mean[it]/norm})
+   return "Discogs-EffNet • экспериментальный анализ\nФрагментов: "+patches+"\nПризнаков: 1280\nНорма вектора: "+String.format(java.util.Locale.US,"%.4f",norm)+"\nПервые 8 признаков: "+mean.take(8).joinToString(", "){String.format(java.util.Locale.US,"%.3f",it)}+"\nВремя: "+((System.nanoTime()-start)/1000000)+" мс\nОкно сверено на тестовых сигналах; полная обработка ещё проверяется."
   }
  }
 }
