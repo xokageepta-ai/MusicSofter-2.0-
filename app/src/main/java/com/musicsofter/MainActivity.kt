@@ -26,12 +26,60 @@ class MainActivity:Activity(){
  private fun shape(color:Int)=GradientDrawable().apply{setColor(color);cornerRadius=dp(14).toFloat()}
  private fun label(s:String,size:Float=16f)=TextView(this).apply{text=s;textSize=size;setTextColor(Color.WHITE);setPadding(dp(4),dp(8),dp(4),dp(8))}
  private fun action(s:String,run:()->Unit)=Button(this).apply{text=s;isAllCaps=false;setTextColor(bg);background=shape(accent);setPadding(dp(12),dp(10),dp(12),dp(10));setOnClickListener{run()};layoutParams=LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)}}
- private fun screen(title:String){root.removeAllViews();root.addView(label("Music Softer 2.0",26f).apply{setTypeface(null,Typeface.BOLD)});root.addView(label(title,18f))}
+ private var playbackGeneration=0
+ private var player:android.media.MediaPlayer?=null
+ private var previewFile:java.io.File?=null
+ private var playbackDialog:android.app.Dialog?=null
+ private fun stopPreview(){
+  playbackGeneration++;player?.release();player=null;previewFile?.delete();previewFile=null
+  val d=playbackDialog;playbackDialog=null;d?.dismiss()
+ }
+ private fun listen(song:Song){
+  stopPreview()
+  val gen=playbackGeneration
+  val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8));setBackgroundColor(bg)}
+  val status=label("Поиск аудиофрагмента…");body.addView(status)
+  val seek=SeekBar(this);seek.isEnabled=false;body.addView(seek)
+  val toggle=action("Пауза"){player?.let{if(it.isPlaying){it.pause()}else{if(it.currentPosition>=it.duration-100)it.seekTo(0);it.start()}}};toggle.isEnabled=false;body.addView(toggle)
+  body.addView(action("Открыть в Яндекс Музыке"){try{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://music.yandex.ru/track/"+android.net.Uri.encode(song.id))))}catch(e:Exception){status.text="Не удалось открыть ссылку"}})
+  val dialog=android.app.AlertDialog.Builder(this).setTitle(song.title+" — "+song.artist).setView(body).setNegativeButton("Закрыть",null).create()
+  playbackDialog=dialog;dialog.setOnDismissListener{if(gen==playbackGeneration)stopPreview()};dialog.show()
+  val token=vault.read()
+  Thread{var file:java.io.File?=null
+   try{
+    val api=token?.let{MusicApi(it)}
+    val url=try{api?.preview(song.id)}catch(e:Exception){null}
+    if(url!=null&&api!=null){file=java.io.File.createTempFile("listen_",".audio",cacheDir);api.downloadPreview(url,file)}
+    else{val dz=DeezerPreview.find(song){};if(dz!=null){file=java.io.File.createTempFile("listen_",".mp3",cacheDir);DeezerPreview.download(dz,file)}}
+    val ready=file;file=null
+    runOnUiThread{
+     if(gen!=playbackGeneration||isDestroyed){ready?.delete();return@runOnUiThread}
+     if(ready==null){status.text="Превью недоступно. Можно открыть песню в Яндекс Музыке.";return@runOnUiThread}
+     previewFile=ready
+     try{
+      val p=android.media.MediaPlayer();player=p
+      p.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+      p.setDataSource(ready.absolutePath)
+      p.setOnErrorListener{_,_,_->status.text="Ошибка воспроизведения";toggle.isEnabled=false;seek.isEnabled=false;true}
+      p.setOnPreparedListener{
+       if(gen==playbackGeneration){seek.max=p.duration;seek.isEnabled=true;toggle.isEnabled=true;p.start()
+        val handler=android.os.Handler(mainLooper)
+        val tick=object:Runnable{override fun run(){if(gen!=playbackGeneration||player!==p)return;try{seek.progress=p.currentPosition;status.text=(p.currentPosition/1000).toString()+" / "+p.duration/1000+" сек.";toggle.text=if(p.isPlaying)"Пауза" else "Воспроизвести";handler.postDelayed(this,250)}catch(e:Exception){}}};handler.post(tick)
+       }
+      }
+      seek.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean){if(user&&gen==playbackGeneration)p.seekTo(v)};override fun onStartTrackingTouch(s:SeekBar?){};override fun onStopTrackingTouch(s:SeekBar?){}})
+      p.prepareAsync()
+     }catch(e:Exception){status.text="Ошибка проигрывателя: "+e.javaClass.simpleName;player?.release();player=null;previewFile?.delete();previewFile=null}
+    }
+   }catch(e:Exception){runOnUiThread{if(gen==playbackGeneration)status.text="Ошибка загрузки: "+e.javaClass.simpleName}}finally{file?.delete()}
+  }.start()
+ }
+ private fun screen(title:String){stopPreview();root.removeAllViews();root.addView(label("Music Softer 2.0",26f).apply{setTypeface(null,Typeface.BOLD)});root.addView(label(title,18f))}
  override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);vault=Vault(this);root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(16),dp(16),dp(16));setBackgroundColor(bg)}
  setContentView(ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true;addView(root)})
  home()
  }
- private fun home(){screen("0.16 • Новые плейлисты");val lib=library
+ private fun home(){screen("0.17 • Прослушивание");val lib=library
  if(lib!=null){root.addView(label("Любимые: "+lib.likes.size+" / "+lib.total+"   •   Плейлисты: "+lib.lists.size,20f));root.addView(action("Любимые треки"){songs("Любимые треки",lib.likes){home()}});root.addView(action("Плейлисты и настройки"){playlists(lib)});root.addView(action("Предварительная сортировка"){preview(lib)});root.addView(action("Массовый анализ"){batch(lib)});root.addView(action("Профили плейлистов"){profiles(lib)});root.addView(action("Предложить новые плейлисты"){ideas(lib)})}
  root.addView(action("Проверить нейросеть"){screen("Тест Discogs-EffNet");val status=label("Вычисление…");root.addView(status);root.addView(action("На главную"){home()});Thread{try{val report=NeuralProbe.run(this);runOnUiThread{status.text=report}}catch(e:Throwable){runOnUiThread{status.text="Ошибка: "+e.javaClass.simpleName+": "+e.message}}}.start()});root.addView(action("Анализ аудиофайла"){startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{type="audio/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)},42)});val saved=vault.read()
  if(saved!=null){root.addView(action("Синхронизировать коллекцию"){sync(saved)});root.addView(action("Выйти из аккаунта"){generation++;busy=false;vault.clear();library=null;home()})}
@@ -40,17 +88,17 @@ class MainActivity:Activity(){
  }
  private fun sync(key:String){if(busy)return;busy=true;val g=++generation;screen("Синхронизация");val status=label("Подключение…");root.addView(status);root.addView(action("Отмена"){generation++;busy=false;home()})
  Thread{try{val result=MusicApi(key).load{msg->runOnUiThread{if(g==generation)status.text=msg}}
- runOnUiThread{if(g==generation){busy=false;library=result;try{vault.save(key)}catch(e:Exception){Toast.makeText(this,"Не удалось сохранить токен",Toast.LENGTH_LONG).show()};home()}}
+ runOnUiThread{if(g==generation){busy=false;library=result;if(!prefs.getBoolean(result.uid.toString()+"_auto_enabled_v17",false)){val edit=prefs.edit();result.lists.forEach{edit.putBoolean(result.uid.toString()+"_"+it.kind+"_enabled",true)};edit.putBoolean(result.uid.toString()+"_auto_enabled_v17",true).apply()};try{vault.save(key)}catch(e:Exception){Toast.makeText(this,"Не удалось сохранить токен",Toast.LENGTH_LONG).show()};home()}}
  }catch(e:Exception){runOnUiThread{if(g==generation){busy=false;status.text="Ошибка синхронизации: "+(if(e is IllegalStateException)e.message else e.javaClass.simpleName);root.addView(action("Назад"){home()})}}}}.start()
  }
  private fun playlists(lib:Library){screen("Плейлисты");root.addView(action("На главную"){home()});for(p in lib.lists){root.addView(action(p.title+" • "+p.songs.size+" треков"+(if(p.error!=null)" ⚠" else "")){details(lib,p)})}}
  private fun details(lib:Library,p:MusicList){screen(p.title);root.addView(action("Назад"){playlists(lib)});val key=lib.uid.toString()+"_"+p.kind
- val enabled=Switch(this).apply{text="Участвует в сортировке";setTextColor(Color.WHITE);isChecked=prefs.getBoolean(key+"_enabled",false);setOnCheckedChangeListener{_,v->prefs.edit().putBoolean(key+"_enabled",v).apply()}};root.addView(enabled)
+ val enabled=Switch(this).apply{text="Участвует в сортировке";setTextColor(Color.WHITE);isChecked=prefs.getBoolean(key+"_enabled",true);setOnCheckedChangeListener{_,v->prefs.edit().putBoolean(key+"_enabled",v).apply()}};root.addView(enabled)
  root.addView(label("Описание атмосферы (локальное)"));val desc=EditText(this).apply{setText(prefs.getString(key+"_desc",p.description));hint="Какие треки сюда подходят?"};root.addView(desc)
  root.addView(action("Сохранить описание"){prefs.edit().putString(key+"_desc",desc.text.toString()).apply();Toast.makeText(this,"Сохранено на телефоне",Toast.LENGTH_SHORT).show()})
  p.error?.let{root.addView(label(it))};root.addView(action("Посмотреть треки ("+p.songs.size+")"){songs(p.title,p.songs){details(lib,p)}})
  }
- private fun songs(title:String,items:List<Song>,back:()->Unit){screen(title);root.addView(action("Назад",back));val search=EditText(this).apply{hint="Поиск по названию или исполнителю";setSingleLine(true)};root.addView(search);val count=label("");root.addView(count);val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};root.addView(list)
+ private fun songs(title:String,items:List<Song>,back:()->Unit){screen(title);root.addView(action("Назад",back));root.addView(action("▶ Прослушать"){listen(song)});val search=EditText(this).apply{hint="Поиск по названию или исполнителю";setSingleLine(true)};root.addView(search);val count=label("");root.addView(count);val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};root.addView(list)
  var page=0
  fun render(){val q=search.text.toString().trim();val filtered=items.filter{it.title.contains(q,true)||it.artist.contains(q,true)};val maxPage=((filtered.size-1).coerceAtLeast(0))/50;page=page.coerceIn(0,maxPage);list.removeAllViews();count.text="Найдено: "+filtered.size+" • Страница "+(page+1)+" / "+(maxPage+1)
  for(s in filtered.drop(page*50).take(50)){list.addView(label(s.title+"\n"+s.artist+(if(s.genre.isNotBlank())" • "+Sorter.genre(s.genre) else ""),15f).apply{background=shape(panel);layoutParams=LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(5)};setPadding(dp(12),dp(8),dp(12),dp(8));setOnClickListener{onlineAudio(s,back)}})}
@@ -59,7 +107,7 @@ class MainActivity:Activity(){
  }
 
  private fun preview(lib:Library){
- val rules=lib.lists.filter{it.error==null&&prefs.getBoolean(lib.uid.toString()+"_"+it.kind+"_enabled",false)}.map{Rule(it,prefs.getString(lib.uid.toString()+"_"+it.kind+"_desc",it.description).orEmpty())}
+ val rules=lib.lists.filter{it.error==null&&prefs.getBoolean(lib.uid.toString()+"_"+it.kind+"_enabled",true)}.map{Rule(it,prefs.getString(lib.uid.toString()+"_"+it.kind+"_desc",it.description).orEmpty())}
  screen("Предварительная сортировка");root.addView(action("На главную"){home()})
  if(rules.isEmpty()){root.addView(label("Включи нужные плейлисты в настройках."));root.addView(action("Настроить плейлисты"){playlists(lib)});return}
  val status=label("Анализ…");root.addView(status);val gen=++generation
@@ -72,7 +120,7 @@ class MainActivity:Activity(){
  val filter=Spinner(this);filter.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("Все предложения","Сильные совпадения","Требуют проверки","Без предложений"));root.addView(filter)
  val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};root.addView(body);var page=0
  fun render(){val rows=results.filter{when(filter.selectedItemPosition){1->it.matches.any{m->m.score>=75};2->it.matches.isNotEmpty()&&it.matches.none{m->m.score>=75};3->it.matches.isEmpty();else->it.matches.isNotEmpty()}};body.removeAllViews();val max=((rows.size-1).coerceAtLeast(0))/20;page=page.coerceIn(0,max);body.addView(label("Найдено: "+rows.size+" • "+(page+1)+"/"+(max+1)))
- for(r in rows.drop(page*20).take(20)){body.addView(label(r.song.title+" — "+r.song.artist+"\n"+r.matches.joinToString("\n"){it.title+": "+it.score+" баллов • "+it.reason}.ifEmpty{"Недостаточно данных"}).apply{background=shape(panel)})}
+ for(r in rows.drop(page*20).take(20)){body.addView(label(r.song.title+" — "+r.song.artist+"\n"+r.matches.joinToString("\n"){it.title+": "+it.score+" баллов • "+it.reason}.ifEmpty{"Недостаточно данных"}).apply{background=shape(panel)});body.addView(action("▶ Прослушать"){listen(r.song)})}
  if(page>0)body.addView(action("Назад по списку"){page--;render()});if(page<max)body.addView(action("Далее"){page++;render()})}
  filter.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{override fun onItemSelected(p:android.widget.AdapterView<*>?,v:View?,position:Int,id:Long){page=0;render()};override fun onNothingSelected(p:android.widget.AdapterView<*>?){} };render()
  }
@@ -110,12 +158,13 @@ class MainActivity:Activity(){
 
  @Volatile private var batchStop=false
  @Volatile private var batchRunning=false
- override fun onDestroy(){batchStop=true;super.onDestroy()}
+ override fun onStop(){stopPreview();super.onStop()}
+ override fun onDestroy(){stopPreview();batchStop=true;super.onDestroy()}
  private fun batch(lib:Library){
   if(batchRunning)return
   val token=vault.read()?:return
   val store=FeatureStore(this,lib.uid.toString())
-  val items=(lib.lists.filter{it.error==null&&prefs.getBoolean(lib.uid.toString()+"_"+it.kind+"_enabled",false)}.flatMap{it.songs}+lib.likes).distinctBy{it.id}
+  val items=(lib.lists.filter{it.error==null&&prefs.getBoolean(lib.uid.toString()+"_"+it.kind+"_enabled",true)}.flatMap{it.songs}+lib.likes).distinctBy{it.id}
   screen("Массовый анализ")
   val status=label("Всего: "+items.size+" • Сначала выбранные плейлисты")
   root.addView(status)
@@ -178,7 +227,7 @@ class MainActivity:Activity(){
       val name=EditText(this).apply{setText(g.name);hint="Название"};root.addView(name)
       val desc=EditText(this).apply{setText(g.description);hint="Описание"};root.addView(desc)
       root.addView(label("Средняя близость к центру: "+String.format(java.util.Locale.US,"%.3f",g.similarity)+(if(overlap!=null&&overlap.second>0)"\nПересечение с "+overlap.first+": "+overlap.second+"/"+g.tracks.size else "")))
-      val checks=g.tracks.map{t->CheckBox(this).apply{text=t.song.title+" — "+t.song.artist;setTextColor(Color.WHITE);isChecked=true}.also{root.addView(it)}}
+      val checks=g.tracks.map{t->val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=android.view.Gravity.CENTER_VERTICAL};val play=action("▶"){listen(t.song)};row.addView(play,LinearLayout.LayoutParams(dp(54),-2));val check=CheckBox(this).apply{text=t.song.title+" — "+t.song.artist;setTextColor(Color.WHITE);isChecked=true};row.addView(check,LinearLayout.LayoutParams(0,-2,1f));root.addView(row);check}
       root.addView(action("Скопировать предложение"){val selected=g.tracks.filterIndexed{j,_->checks[j].isChecked};val text=name.text.toString()+"\n"+desc.text+"\n\n"+selected.joinToString("\n"){it.song.title+" — "+it.song.artist};(getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Плейлист",text));Toast.makeText(this,"Скопировано",Toast.LENGTH_SHORT).show()})
      })
     }
@@ -193,7 +242,8 @@ class MainActivity:Activity(){
    val store=FeatureStore(this,lib.uid.toString())
    val vectors=(lib.likes+lib.lists.flatMap{it.songs}).distinctBy{it.id}.mapNotNull{s->store.get(s.id)?.let{s.id to it}}.toMap()
    val moods=vectors.keys.mapNotNull{id->store.mood(id)?.let{id to it}}.toMap()
-   val result=lib.lists.filter{it.error==null&&prefs.getBoolean(lib.uid.toString()+"_"+it.kind+"_enabled",false)}.map{p->
+   val playbackRows=mutableListOf<Pair<Song,String>>()
+   val result=lib.lists.filter{it.error==null&&prefs.getBoolean(lib.uid.toString()+"_"+it.kind+"_enabled",true)}.map{p->
     val ids=p.songs.distinctBy{PlaylistIdeas.identity(it)}.map{it.id}.toSet()
     val vs=ids.mapNotNull{vectors[it]}
     if(vs.size<3)p.title+" • "+vs.size+"/"+ids.size+"\nНужно минимум 3 трека"
@@ -202,10 +252,11 @@ class MainActivity:Activity(){
      val norm=kotlin.math.sqrt(mean.sumOf{it*it})
      val ms=ids.mapNotNull{moods[it]};val mp=if(ms.size>=3)DoubleArray(5){i->ms.map{it[i]}.average()}else null
      val top=lib.likes.distinctBy{PlaylistIdeas.identity(it)}.filter{it.id !in ids&&PlaylistIdeas.identity(it) !in p.songs.map{song->PlaylistIdeas.identity(song)}.toSet()}.mapNotNull{s->vectors[s.id]?.let{v->val sound=(0.4*(v.indices.sumOf{v[it]*mean[it]}/norm.coerceAtLeast(1e-9))+0.6*vs.map{other->v.indices.sumOf{v[it]*other[it]}}.sortedDescending().take(3).average());val sm=moods[s.id];s to if(mp!=null&&sm!=null) (0.85*sound+0.15*(1-mp.indices.map{kotlin.math.abs(mp[it]-sm[it])}.average())) else sound}}.filter{it.second>=0.55}.sortedByDescending{it.second}.take(10)
+     top.forEach{(song,score)->playbackRows.add(song to (p.title+" • "+String.format(java.util.Locale.US,"%.3f",score)))}
      p.title+" • "+vs.size+"/"+ids.size+"\n"+top.joinToString("\n"){(s,score)->s.title+" — "+s.artist+" • "+String.format(java.util.Locale.US,"%.3f",score)}.ifEmpty{"Нет обработанных кандидатов"}
     }
    }.joinToString("\n\n")
-   runOnUiThread{status.text=result.ifEmpty{"Включи плейлисты в настройках."}+"\n\nЭкспериментальная близость: 40% средний профиль, 60% три ближайших трека. При наличии настроения: 85% звучание, 15% настроение. Порог 0.55. Плейлисты не изменяются."}
+   runOnUiThread{status.text=result.ifEmpty{"Включи плейлисты в настройках."}+"\n\nЭкспериментальная близость: 40% средний профиль, 60% три ближайших трека. При наличии настроения: 85% звучание, 15% настроение. Порог 0.55. Плейлисты не изменяются.";if(status.parent==root){root.addView(label("Прослушать рекомендации"));playbackRows.forEach{(song,info)->root.addView(action("▶ "+song.title+" — "+song.artist+"\n"+info){listen(song)})}}}
   }.start()
  }
 }
