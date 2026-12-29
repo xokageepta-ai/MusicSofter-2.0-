@@ -98,7 +98,7 @@ class MainActivity:Activity(){
  root.addView(action("Сохранить описание"){prefs.edit().putString(key+"_desc",desc.text.toString()).apply();Toast.makeText(this,"Сохранено на телефоне",Toast.LENGTH_SHORT).show()})
  p.error?.let{root.addView(label(it))};root.addView(action("Посмотреть треки ("+p.songs.size+")"){songs(p.title,p.songs){details(lib,p)}})
  }
- private fun songs(title:String,items:List<Song>,back:()->Unit){screen(title);root.addView(action("Назад",back));root.addView(action("▶ Прослушать"){listen(song)});val search=EditText(this).apply{hint="Поиск по названию или исполнителю";setSingleLine(true)};root.addView(search);val count=label("");root.addView(count);val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};root.addView(list)
+ private fun songs(title:String,items:List<Song>,back:()->Unit){screen(title);root.addView(action("Назад",back));val search=EditText(this).apply{hint="Поиск по названию или исполнителю";setSingleLine(true)};root.addView(search);val count=label("");root.addView(count);val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};root.addView(list)
  var page=0
  fun render(){val q=search.text.toString().trim();val filtered=items.filter{it.title.contains(q,true)||it.artist.contains(q,true)};val maxPage=((filtered.size-1).coerceAtLeast(0))/50;page=page.coerceIn(0,maxPage);list.removeAllViews();count.text="Найдено: "+filtered.size+" • Страница "+(page+1)+" / "+(maxPage+1)
  for(s in filtered.drop(page*50).take(50)){list.addView(label(s.title+"\n"+s.artist+(if(s.genre.isNotBlank())" • "+Sorter.genre(s.genre) else ""),15f).apply{background=shape(panel);layoutParams=LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(5)};setPadding(dp(12),dp(8),dp(12),dp(8));setOnClickListener{onlineAudio(s,back)}})}
@@ -137,7 +137,7 @@ class MainActivity:Activity(){
  val uid=library?.uid?.toString()?:return
  val store=FeatureStore(this,uid)
  screen(song.title+" — "+song.artist)
- val status=label("Проверка доступности аудиофрагмента…");root.addView(status);root.addView(action("Назад",back))
+ val status=label("Проверка доступности аудиофрагмента…");root.addView(status);root.addView(action("Назад",back));root.addView(action("▶ Прослушать"){listen(song)})
  val cached=store.get(song.id)
  if(cached!=null&&store.mood(song.id)!=null){status.text=store.report(song.id,cached);return}
  val save:(DoubleArray)->Unit={store.put(song,it)}
