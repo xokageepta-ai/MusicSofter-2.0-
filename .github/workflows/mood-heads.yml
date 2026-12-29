@@ -1,0 +1,23 @@
+name: Mood model probe
+on:
+  push:
+    paths:
+      - 'model-probe/mood_heads.py'
+      - '.github/workflows/mood-heads.yml'
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install tensorflow-cpu==2.16.1
+      - run: python model-probe/mood_heads.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mood-heads
+          path: mood-models/
