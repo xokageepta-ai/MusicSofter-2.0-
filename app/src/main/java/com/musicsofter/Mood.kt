@@ -15,5 +15,5 @@ object Mood {
    patches.map{p->val out=Array(1){FloatArray(2)};engine.run(arrayOf(p),out);out[0][indices[i]].toDouble().also{require(it.isFinite()&&it in 0.0..1.0)}}.average()
   }
  }
- fun report(v:DoubleArray):String="Настроение • экспериментально\n"+names.indices.joinToString("\n"){names[it]+": "+String.format(Locale.US,"%.2f",v[it])}+"\nЭнергетика (эвристика): "+String.format(Locale.US,"%.2f",(v[2]+1-v[3])/2)+"\nОценки модели, не измеренные вероятности настроения."
+ fun report(v:DoubleArray):String="Настроение • экспериментально\n"+names.indices.joinToString("\n"){names[it]+": "+String.format(Locale.US,"%.2f",v[it])}+"\nНапряжённость (эвристика): "+String.format(Locale.US,"%.2f",(v[2]+1-v[3])/2)+"\nОценки модели, не измеренные вероятности настроения."
 }

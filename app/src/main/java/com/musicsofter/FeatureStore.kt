@@ -42,10 +42,10 @@ class FeatureStore(context:Context,uid:String){
  fun mark(id:String,state:String){db.insertWithOnConflict("attempts",null,ContentValues().apply{put("account",account);put("k",key(id));put("state",state)},SQLiteDatabase.CONFLICT_REPLACE)}
  fun state(id:String):String?=db.rawQuery("SELECT state FROM attempts WHERE account=? AND k=?",arrayOf(account,key(id))).use{if(it.moveToFirst())it.getString(0) else null}
  fun retry(){db.delete("attempts","account=? AND state!='saved'",arrayOf(account))}
- fun summary(id:String):String=get(id)?.let{report(id,it)}?:"Вектор не сохранён"
- fun report(id:String,v:DoubleArray):String{
+ fun summary(id:String,includeMood:Boolean=true):String=get(id)?.let{report(id,it,includeMood)}?:"Вектор не сохранён"
+ fun report(id:String,v:DoubleArray,includeMood:Boolean=true):String{
   val matches=mutableListOf<Pair<String,Double>>();var count=0
   db.rawQuery("SELECT k,name,v FROM features WHERE account=?",arrayOf(account)).use{while(it.moveToNext()){count++;if(it.getString(0)!=key(id)){val other=unpack(it.getBlob(2));matches.add(it.getString(1) to v.indices.sumOf{v[it]*other[it]}.coerceIn(-1.0,1.0))}}}
-  return (mood(id)?.let{Mood.report(it)}?:"Настроение ещё не рассчитано.")+"\n\nЛокальная база: "+count+" треков\nВектор сохранён (1280 признаков).\n\nПохожие по звучанию:\n"+matches.sortedByDescending{it.second}.take(10).joinToString("\n"){it.first+" • "+String.format(Locale.US,"%.3f",it.second)}.ifEmpty{"Проанализируй ещё один трек."}+"\n\nКосинусная близость: от -1 до 1."
+  return (if(includeMood)(mood(id)?.let{Mood.report(it)}?:"Настроение ещё не рассчитано.")+"\n\n" else "")+"Локальная база: "+count+" треков\nВектор сохранён (1280 признаков).\n\nПохожие по звучанию:\n"+matches.sortedByDescending{it.second}.distinctBy{PlaylistIdeas.identity(it.first)}.take(10).joinToString("\n"){it.first+" • "+String.format(Locale.US,"%.3f",it.second)}.ifEmpty{"Проанализируй ещё один трек."}+"\n\nКосинусная близость: от -1 до 1."
  }
 }
