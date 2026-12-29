@@ -1,6 +1,6 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android { namespace = "com.musicsofter"; compileSdk = 35
- defaultConfig { applicationId = "com.musicsofter"; minSdk = 26; targetSdk = 34; versionCode = 17; versionName = "0.17" }
+ defaultConfig { applicationId = "com.musicsofter"; minSdk = 26; targetSdk = 34; versionCode = 18; versionName = "0.18" }
  signingConfigs {
   getByName("debug") {
    storeFile = file(System.getenv("MUSICSOFTER_KEYSTORE_PATH") ?: "missing-signing-key.p12")

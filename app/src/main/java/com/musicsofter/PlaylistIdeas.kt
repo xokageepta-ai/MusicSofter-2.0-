@@ -13,7 +13,6 @@ object PlaylistIdeas {
   for(t in input.distinctBy{identity(it.song)}.sortedBy{identity(it.song)}){
    var best:Group?=null;var score=0.64
    for(g in groups){
-    if(g.tracks.size>=60)continue
     val sound=dot(t.v,g.sum)/sqrt(dot(g.sum,g.sum)).coerceAtLeast(1e-9)
     if(sound<0.58)continue
     val ms=g.tracks.mapNotNull{it.mood}
@@ -27,7 +26,10 @@ object PlaylistIdeas {
   return groups.filter{it.tracks.size>=4}.map{g->
    val ms=g.tracks.mapNotNull{it.mood}
    val v=if(ms.size>=3&&ms.size*2>=g.tracks.size)DoubleArray(5){i->ms.map{it[i]}.average()}else null
-   val name=when{v==null->"Похожее звучание";v[2]>=0.65->"На максималках";v[1]>=0.65->"Меланхолия";v[3]>=0.65&&v[4]>=0.65->"Спокойный грув";v[3]>=0.65->"На расслабоне";v[4]>=0.65->"В ритме";v[0]>=0.65->"На позитиве";else->"Свой вайб"}
+   val baseName=when{v==null->"Похожее звучание";v[2]>=0.65->"На максималках";v[1]>=0.65->"Меланхолия";v[3]>=0.65&&v[4]>=0.65->"Спокойный грув";v[3]>=0.65->"На расслабоне";v[4]>=0.65->"В ритме";v[0]>=0.65->"На позитиве";else->"Свой вайб"}
+   val genres=g.tracks.map{it.song.genre.trim().lowercase(Locale.ROOT)}.filter{it.isNotBlank()}.groupingBy{it}.eachCount().entries.sortedByDescending{it.value}
+   val genre=genres.firstOrNull()?.takeIf{it.value*2>=g.tracks.size}?.key
+   val name=baseName+(genre?.let{" • "+it}?:(" • "+g.tracks.maxByOrNull{dot(it.v,g.sum)}!!.song.artist))
    val desc=if(v==null)"Группа по звучанию; мало оценок настроения." else Mood.report(v)
    val norm=sqrt(dot(g.sum,g.sum)).coerceAtLeast(1e-9)
    Idea(name,desc,g.tracks.sortedByDescending{dot(it.v,g.sum)},g.tracks.map{dot(it.v,g.sum)/norm}.average())

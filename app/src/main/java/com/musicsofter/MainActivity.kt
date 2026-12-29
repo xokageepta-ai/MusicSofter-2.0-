@@ -79,7 +79,7 @@ class MainActivity:Activity(){
  setContentView(ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true;addView(root)})
  home()
  }
- private fun home(){screen("0.17 • Прослушивание");val lib=library
+ private fun home(){screen("0.18 • Черновики");val lib=library
  if(lib!=null){root.addView(label("Любимые: "+lib.likes.size+" / "+lib.total+"   •   Плейлисты: "+lib.lists.size,20f));root.addView(action("Любимые треки"){songs("Любимые треки",lib.likes){home()}});root.addView(action("Плейлисты и настройки"){playlists(lib)});root.addView(action("Предварительная сортировка"){preview(lib)});root.addView(action("Массовый анализ"){batch(lib)});root.addView(action("Профили плейлистов"){profiles(lib)});root.addView(action("Предложить новые плейлисты"){ideas(lib)})}
  root.addView(action("Проверить нейросеть"){screen("Тест Discogs-EffNet");val status=label("Вычисление…");root.addView(status);root.addView(action("На главную"){home()});Thread{try{val report=NeuralProbe.run(this);runOnUiThread{status.text=report}}catch(e:Throwable){runOnUiThread{status.text="Ошибка: "+e.javaClass.simpleName+": "+e.message}}}.start()});root.addView(action("Анализ аудиофайла"){startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{type="audio/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)},42)});val saved=vault.read()
  if(saved!=null){root.addView(action("Синхронизировать коллекцию"){sync(saved)});root.addView(action("Выйти из аккаунта"){generation++;busy=false;vault.clear();library=null;home()})}
@@ -216,19 +216,33 @@ class MainActivity:Activity(){
    val store=FeatureStore(this,lib.uid.toString())
    val tracks=lib.likes.distinctBy{it.id}.mapNotNull{s->store.get(s.id)?.let{PlaylistIdeas.Track(s,it,store.mood(s.id))}}.distinctBy{PlaylistIdeas.identity(it.song)}
    val groups=PlaylistIdeas.build(tracks)
+   val drafts=IdeaDrafts(this,lib.uid.toString())
    runOnUiThread{
     status.text="Уникальных проанализированных любимых: "+tracks.size+" / "+lib.likes.distinctBy{PlaylistIdeas.identity(it)}.size+"\nПредложений: "+groups.size+"\nМинимум 4 песни в группе. Только локальный предпросмотр."
+    if(status.parent!=root)return@runOnUiThread
+    val used=mutableSetOf<String>()
     groups.forEachIndexed{i,g->
      val ids=g.tracks.map{PlaylistIdeas.identity(it.song)}.toSet()
      val overlap=lib.lists.filter{it.error==null}.map{p->p.title to p.songs.map{PlaylistIdeas.identity(it)}.toSet().count{it in ids}}.maxByOrNull{it.second}
-     target.addView(action((i+1).toString()+". "+g.name+" • "+g.tracks.size+" треков"){
+     val existing=drafts.match(ids,used);if(existing!=null)used.add(existing.id)
+     val duplicate=overlap!=null&&overlap.second*10>=g.tracks.size*8
+     val initial=existing?:drafts.fresh(g.name,g.description,ids)
+     target.addView(action((i+1).toString()+". "+(if(duplicate)"Дополнить "+overlap!!.first else initial.name)+" • "+g.tracks.size+" треков"+(if(existing!=null)" • черновик" else "")){
       screen("Предложение плейлиста")
       root.addView(action("Назад"){ideas(lib)})
-      val name=EditText(this).apply{setText(g.name);hint="Название"};root.addView(name)
-      val desc=EditText(this).apply{setText(g.description);hint="Описание"};root.addView(desc)
+      val name=EditText(this).apply{setText(initial.name);hint="Название"};root.addView(name)
+      val desc=EditText(this).apply{setText(initial.description);hint="Описание"};root.addView(desc)
       root.addView(label("Средняя близость к центру: "+String.format(java.util.Locale.US,"%.3f",g.similarity)+(if(overlap!=null&&overlap.second>0)"\nПересечение с "+overlap.first+": "+overlap.second+"/"+g.tracks.size else "")))
-      val checks=g.tracks.map{t->val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=android.view.Gravity.CENTER_VERTICAL};val play=action("▶"){listen(t.song)};row.addView(play,LinearLayout.LayoutParams(dp(54),-2));val check=CheckBox(this).apply{text=t.song.title+" — "+t.song.artist;setTextColor(Color.WHITE);isChecked=true};row.addView(check,LinearLayout.LayoutParams(0,-2,1f));root.addView(row);check}
-      root.addView(action("Скопировать предложение"){val selected=g.tracks.filterIndexed{j,_->checks[j].isChecked};val text=name.text.toString()+"\n"+desc.text+"\n\n"+selected.joinToString("\n"){it.song.title+" — "+it.song.artist};(getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Плейлист",text));Toast.makeText(this,"Скопировано",Toast.LENGTH_SHORT).show()})
+      val ordered=g.tracks.sortedBy{if(PlaylistIdeas.identity(it.song) in initial.approved)0 else if(PlaylistIdeas.identity(it.song) in initial.rejected)2 else 1}
+      if(duplicate)root.addView(label("Похоже на существующий плейлист. Рекомендуем дополнить его вместо создания копии. Запись пока отключена."))
+      val checks=ordered.map{t->val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=android.view.Gravity.CENTER_VERTICAL};val play=action("▶"){listen(t.song)};row.addView(play,LinearLayout.LayoutParams(dp(54),-2));val check=CheckBox(this).apply{text=t.song.title+" — "+t.song.artist;setTextColor(Color.WHITE);isChecked=PlaylistIdeas.identity(t.song) !in initial.rejected};row.addView(check,LinearLayout.LayoutParams(0,-2,1f));root.addView(row);check}
+      fun saveDraft(){val rejected=initial.rejected.toMutableSet();val approved=initial.approved.toMutableSet();ordered.forEachIndexed{j,t->val id=PlaylistIdeas.identity(t.song);if(checks[j].isChecked){rejected.remove(id)}else{rejected.add(id);approved.remove(id)}};drafts.save(initial.copy(name=name.text.toString(),description=desc.text.toString(),members=ids,rejected=rejected,approved=approved))}
+      checks.forEachIndexed{j,c->c.setOnCheckedChangeListener{_,checked->saveDraft()}}
+      val watcher=object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){saveDraft()};override fun afterTextChanged(s:Editable?){}}
+      name.addTextChangedListener(watcher);desc.addTextChangedListener(watcher)
+      root.addView(action("Сохранить и одобрить выбранные"){saveDraft();val d=drafts.all().first{it.id==initial.id};drafts.save(d.copy(approved=d.approved+ordered.filterIndexed{j,_->checks[j].isChecked}.map{PlaylistIdeas.identity(it.song)}));Toast.makeText(this,"Решения сохранены",Toast.LENGTH_SHORT).show()})
+      root.addView(action("Сбросить черновик"){drafts.delete(initial.id);ideas(lib)})
+      root.addView(action("Скопировать предложение"){saveDraft();val selected=ordered.filterIndexed{j,_->checks[j].isChecked};val text=name.text.toString()+"\n"+desc.text+"\n\n"+selected.joinToString("\n"){it.song.title+" — "+it.song.artist};(getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Плейлист",text));Toast.makeText(this,"Скопировано",Toast.LENGTH_SHORT).show()})
      })
     }
    }
