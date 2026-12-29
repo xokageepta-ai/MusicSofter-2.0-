@@ -31,7 +31,7 @@ class MainActivity:Activity(){
  setContentView(ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true;addView(root)})
  home()
  }
- private fun home(){screen("0.12 • Массовый анализ");val lib=library
+ private fun home(){screen("0.13 • Диагностика и профили");val lib=library
  if(lib!=null){root.addView(label("Любимые: "+lib.likes.size+" / "+lib.total+"   •   Плейлисты: "+lib.lists.size,20f));root.addView(action("Любимые треки"){songs("Любимые треки",lib.likes){home()}});root.addView(action("Плейлисты и настройки"){playlists(lib)});root.addView(action("Предварительная сортировка"){preview(lib)});root.addView(action("Массовый анализ"){batch(lib)});root.addView(action("Профили плейлистов"){profiles(lib)})}
  root.addView(action("Проверить нейросеть"){screen("Тест Discogs-EffNet");val status=label("Вычисление…");root.addView(status);root.addView(action("На главную"){home()});Thread{try{val report=NeuralProbe.run(this);runOnUiThread{status.text=report}}catch(e:Throwable){runOnUiThread{status.text="Ошибка: "+e.javaClass.simpleName+": "+e.message}}}.start()});root.addView(action("Анализ аудиофайла"){startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{type="audio/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)},42)});val saved=vault.read()
  if(saved!=null){root.addView(action("Синхронизировать коллекцию"){sync(saved)});root.addView(action("Выйти из аккаунта"){generation++;busy=false;vault.clear();library=null;home()})}
@@ -123,34 +123,36 @@ class MainActivity:Activity(){
   val start=action("Начать / продолжить"){}
   val pause=action("Пауза после текущего трека"){batchStop=true;status.text="Остановка после текущего трека…"}
   val back=action("На главную"){if(!batchRunning)home()}
-  root.addView(start);root.addView(pause);root.addView(back);pause.isEnabled=false
+  val retry=action("Повторить недоступные и ошибки"){if(!batchRunning){store.retry();status.text="Неудачные попытки сброшены. Нажми продолжить."}};root.addView(start);root.addView(pause);root.addView(retry);root.addView(back);pause.isEnabled=false
   start.setOnClickListener{
    if(batchRunning)return@setOnClickListener
    batchRunning=true;batchStop=false;start.isEnabled=false;back.isEnabled=false;pause.isEnabled=true
    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
    Thread{
-    var saved=0;var skipped=0;var failed=0;var processed=0;var consecutive=0
+    var saved=0;var skipped=0;var failed=0;var missing=0;var processed=0;var consecutive=0;var attempted=0;val started=android.os.SystemClock.elapsedRealtime();var lastError=""
     val api=MusicApi(token)
     try{
      for(song in items){
       if(batchStop)break
       if(store.get(song.id)!=null){skipped++;processed++;continue}
-      runOnUiThread{status.text="Обработано: "+processed+"/"+items.size+"\nНовых: "+saved+" • Из базы: "+skipped+" • Ошибок: "+failed+"\n"+song.title+" — "+song.artist;progress.progress=processed}
+      when(store.state(song.id)){"missing"->{missing++;processed++;continue};"error"->{failed++;processed++;continue}}
+      attempted++
+      runOnUiThread{status.text="Обработано: "+processed+"/"+items.size+"\nНовых: "+saved+" • Из базы: "+skipped+" • Ошибок: "+failed+" • Нет превью: "+missing+"\nОсталось примерно: "+(((android.os.SystemClock.elapsedRealtime()-started)/1000.0/attempted)*(items.size-processed)/60).toInt()+" мин.\n"+song.title+" — "+song.artist;progress.progress=processed}
       var file:java.io.File?=null
       try{
-       val url=api.preview(song.id)
+       val url=try{api.preview(song.id)}catch(e:Exception){lastError="Яндекс: "+e.javaClass.simpleName;null}
        if(url!=null){file=java.io.File.createTempFile("batch_",".audio",cacheDir);api.downloadPreview(url,file)}
        else{val dz=DeezerPreview.find(song){};if(dz!=null){file=java.io.File.createTempFile("batch_",".mp3",cacheDir);DeezerPreview.download(dz,file)}}
        if(file!=null)AudioLab.analyze(this,android.net.Uri.fromFile(file)){store.put(song,it)}
-       if(store.get(song.id)!=null){saved++;consecutive=0}else{failed++;consecutive++}
-      }catch(e:Exception){failed++;consecutive++}finally{file?.delete()}
+       if(store.get(song.id)!=null){saved++;consecutive=0}else if(file==null){missing++;store.mark(song.id,"missing");consecutive=0}else{failed++;store.mark(song.id,"error");lastError="Ошибка декодирования / нейроанализа";consecutive++}
+      }catch(e:Exception){failed++;consecutive++;lastError=e.message?.take(120)?:e.javaClass.simpleName;store.mark(song.id,"error")}finally{file?.delete()}
       processed++
       if(consecutive>=10){batchStop=true;break}
       if(!batchStop)Thread.sleep(750)
      }
     }finally{
      batchRunning=false
-     runOnUiThread{window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);progress.progress=processed;status.text=(if(batchStop)"Пауза" else "Завершено")+"\nОбработано: "+processed+"/"+items.size+"\nНовых: "+saved+" • Из базы: "+skipped+" • Ошибок / нет превью: "+failed+(if(consecutive>=10)"\nОстановка: 10 неудач подряд. Проверь сеть." else "");start.isEnabled=true;back.isEnabled=true;pause.isEnabled=false}
+     runOnUiThread{window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);progress.progress=processed;status.text=(if(batchStop)"Пауза" else "Завершено")+"\nОбработано: "+processed+"/"+items.size+"\nНовых: "+saved+" • Из базы: "+skipped+" • Ошибок: "+failed+" • Нет превью: "+missing+"\nПоследняя ошибка: "+lastError+(if(consecutive>=10)"\nОстановка: 10 неудач подряд. Проверь сеть." else "");start.isEnabled=true;back.isEnabled=true;pause.isEnabled=false}
     }
    }.start()
   }
@@ -169,11 +171,11 @@ class MainActivity:Activity(){
     else{
      val mean=DoubleArray(1280){i->vs.sumOf{it[i]}/vs.size}
      val norm=kotlin.math.sqrt(mean.sumOf{it*it})
-     val top=lib.likes.distinctBy{it.id}.filter{it.id !in ids}.mapNotNull{s->vectors[s.id]?.let{v->s to (v.indices.sumOf{v[it]*mean[it]}/norm.coerceAtLeast(1e-9))}}.sortedByDescending{it.second}.take(10)
+     val top=lib.likes.distinctBy{it.id}.filter{it.id !in ids}.mapNotNull{s->vectors[s.id]?.let{v->s to (0.4*(v.indices.sumOf{v[it]*mean[it]}/norm.coerceAtLeast(1e-9))+0.6*vs.map{other->v.indices.sumOf{v[it]*other[it]}}.sortedDescending().take(3).average())}}.filter{it.second>=0.55}.sortedByDescending{it.second}.take(10)
      p.title+" • "+vs.size+"/"+ids.size+"\n"+top.joinToString("\n"){(s,score)->s.title+" — "+s.artist+" • "+String.format(java.util.Locale.US,"%.3f",score)}.ifEmpty{"Нет обработанных кандидатов"}
     }
    }.joinToString("\n\n")
-   runOnUiThread{status.text=result.ifEmpty{"Включи плейлисты в настройках."}+"\n\nЭкспериментальная близость к среднему звучанию. Плейлисты не изменяются."}
+   runOnUiThread{status.text=result.ifEmpty{"Включи плейлисты в настройках."}+"\n\nЭкспериментальная близость: 40% средний профиль, 60% три ближайших трека. Порог 0.55. Плейлисты не изменяются."}
   }.start()
  }
 }

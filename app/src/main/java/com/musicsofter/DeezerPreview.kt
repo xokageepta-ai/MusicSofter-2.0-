@@ -7,14 +7,15 @@ import org.json.JSONObject
 import java.util.Locale
 object DeezerPreview{
  private fun norm(s:String)=s.lowercase(Locale.ROOT).replace('ё','е').replace(Regex("[^\\p{L}\\p{N}]"),"")
- fun find(song:Song,report:(String)->Unit):String?{
- val term=URLEncoder.encode(song.artist+" "+song.title,"UTF-8")
+ fun find(song:Song,report:(String)->Unit):String? = search(song,report,song.artist+" "+song.title) ?: search(song,report,song.title+" "+song.artist)
+ private fun search(song:Song,report:(String)->Unit,query:String):String?{
+ val term=URLEncoder.encode(query,"UTF-8")
  val c=URL("https://api.deezer.com/search?limit=25&q="+term).openConnection() as HttpsURLConnection
  c.connectTimeout=10000;c.readTimeout=15000;c.instanceFollowRedirects=false
  try{
- val http=c.responseCode;report("Deezer HTTP "+http);if(http !in 200..299)return null
+ val http=c.responseCode;report("Deezer HTTP "+http);if(http !in 200..299)error("Deezer HTTP "+http)
  val json=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
- json.optJSONObject("error")?.let{report("Deezer API error "+it.optInt("code"));return null}
+ json.optJSONObject("error")?.let{error("Deezer API error "+it.optInt("code"))}
  val arr=json.optJSONArray("data")?:return null
  report("Найдено: "+arr.length())
  for(i in 0 until arr.length()){
