@@ -31,7 +31,7 @@ class MainActivity:Activity(){
  setContentView(ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true;addView(root)})
  home()
  }
- private fun home(){screen("0.14 • Диагностика аудио");val lib=library
+ private fun home(){screen("0.15 • Настроение");val lib=library
  if(lib!=null){root.addView(label("Любимые: "+lib.likes.size+" / "+lib.total+"   •   Плейлисты: "+lib.lists.size,20f));root.addView(action("Любимые треки"){songs("Любимые треки",lib.likes){home()}});root.addView(action("Плейлисты и настройки"){playlists(lib)});root.addView(action("Предварительная сортировка"){preview(lib)});root.addView(action("Массовый анализ"){batch(lib)});root.addView(action("Профили плейлистов"){profiles(lib)})}
  root.addView(action("Проверить нейросеть"){screen("Тест Discogs-EffNet");val status=label("Вычисление…");root.addView(status);root.addView(action("На главную"){home()});Thread{try{val report=NeuralProbe.run(this);runOnUiThread{status.text=report}}catch(e:Throwable){runOnUiThread{status.text="Ошибка: "+e.javaClass.simpleName+": "+e.message}}}.start()});root.addView(action("Анализ аудиофайла"){startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{type="audio/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)},42)});val saved=vault.read()
  if(saved!=null){root.addView(action("Синхронизировать коллекцию"){sync(saved)});root.addView(action("Выйти из аккаунта"){generation++;busy=false;vault.clear();library=null;home()})}
@@ -91,19 +91,19 @@ class MainActivity:Activity(){
  screen(song.title+" — "+song.artist)
  val status=label("Проверка доступности аудиофрагмента…");root.addView(status);root.addView(action("Назад",back))
  val cached=store.get(song.id)
- if(cached!=null){status.text=store.report(song.id,cached);return}
+ if(cached!=null&&store.mood(song.id)!=null){status.text=store.report(song.id,cached);return}
  val save:(DoubleArray)->Unit={store.put(song,it)}
  Thread{var file:java.io.File?=null
  try{val api=MusicApi(token);val url=api.preview(song.id)
  if(url==null){
  val dzLogs=mutableListOf<String>()
  val dz=try{DeezerPreview.find(song){dzLogs.add(it)}}catch(e:Exception){dzLogs.add("Deezer: "+e.javaClass.simpleName);null}
- if(dz!=null){file=java.io.File.createTempFile("deezer_",".mp3",cacheDir);DeezerPreview.download(dz,file);val report=AudioLab.analyze(this,android.net.Uri.fromFile(file),save);runOnUiThread{status.text="Источник: Deezer\n\n"+report+"\n\n"+store.summary(song.id)};return@Thread}
+ if(dz!=null){file=java.io.File.createTempFile("deezer_",".mp3",cacheDir);DeezerPreview.download(dz,file);val report=AudioLab.analyze(this,android.net.Uri.fromFile(file),{store.putMood(song.id,it)},save);runOnUiThread{status.text="Источник: Deezer\n\n"+report+"\n\n"+store.summary(song.id)};return@Thread}
  runOnUiThread{status.text="Яндекс: превью не найдено.\n"+dzLogs.joinToString("\n")};return@Thread
  }
- if(url==null){val logs=mutableListOf<String>();val match=PreviewCatalog.find(song){logs.add(it)};if(match==null){runOnUiThread{status.text="Яндекс: превью не найдено.\n\n"+logs.joinToString("\n")};return@Thread};if(match!=null){file=java.io.File.createTempFile("preview_",".m4a",cacheDir);PreviewCatalog.download(match,file);val report=AudioLab.analyze(this,android.net.Uri.fromFile(file),save);runOnUiThread{status.text="Источник: iTunes • совпадение названия и исполнителя\n\n"+report};return@Thread}}
+ if(url==null){val logs=mutableListOf<String>();val match=PreviewCatalog.find(song){logs.add(it)};if(match==null){runOnUiThread{status.text="Яндекс: превью не найдено.\n\n"+logs.joinToString("\n")};return@Thread};if(match!=null){file=java.io.File.createTempFile("preview_",".m4a",cacheDir);PreviewCatalog.download(match,file);val report=AudioLab.analyze(this,android.net.Uri.fromFile(file),{store.putMood(song.id,it)},save);runOnUiThread{status.text="Источник: iTunes • совпадение названия и исполнителя\n\n"+report};return@Thread}}
  if(url==null){runOnUiThread{status.text="Аудиопревью не найдено ни в Яндексе, ни в каталоге iTunes. Полная песня не запрашивалась."}}
- else{file=java.io.File.createTempFile("preview_",".audio",cacheDir);api.downloadPreview(url,file);val report=AudioLab.analyze(this,android.net.Uri.fromFile(file),save);runOnUiThread{status.text=report+"\n\n"+store.summary(song.id)}}
+ else{file=java.io.File.createTempFile("preview_",".audio",cacheDir);api.downloadPreview(url,file);val report=AudioLab.analyze(this,android.net.Uri.fromFile(file),{store.putMood(song.id,it)},save);runOnUiThread{status.text=report+"\n\n"+store.summary(song.id)}}
  }catch(e:Exception){runOnUiThread{status.text="Ошибка проверки: "+(if(e is IllegalStateException)e.message else e.javaClass.simpleName)}}finally{file?.delete()}
  }.start()
  }
@@ -123,7 +123,7 @@ class MainActivity:Activity(){
   val start=action("Начать / продолжить"){}
   val pause=action("Пауза после текущего трека"){batchStop=true;status.text="Остановка после текущего трека…"}
   val back=action("На главную"){if(!batchRunning)home()}
-  val retry=action("Повторить недоступные и ошибки"){if(!batchRunning){store.retry();status.text="Неудачные попытки сброшены. Нажми продолжить."}};root.addView(start);root.addView(pause);root.addView(retry);root.addView(action("Недоступные треки"){if(!batchRunning){screen("Недоступные треки");root.addView(action("Назад"){batch(lib)});val result=label("Загрузка…");root.addView(result);Thread{val rows=items.mapNotNull{s->if(store.get(s.id)!=null)null else when(store.state(s.id)){"missing"->"Нет превью: "+s.title+" — "+s.artist;"error"->"Ошибка: "+s.title+" — "+s.artist;else->null}};runOnUiThread{result.text=rows.joinToString("\n").ifEmpty{"Нет неудачных попыток"}}}.start()}});root.addView(back);pause.isEnabled=false
+  val retry=action("Повторить недоступные и ошибки"){if(!batchRunning){store.retry();status.text="Неудачные попытки сброшены. Нажми продолжить."}};root.addView(start);root.addView(pause);root.addView(retry);root.addView(action("Недоступные треки"){if(!batchRunning){screen("Недоступные треки");root.addView(action("Назад"){batch(lib)});val result=label("Загрузка…");root.addView(result);Thread{val rows=items.mapNotNull{s->if(store.get(s.id)!=null&&store.mood(s.id)!=null)null else when(store.state(s.id)){"missing"->"Нет превью: "+s.title+" — "+s.artist;"error"->"Ошибка: "+s.title+" — "+s.artist;else->null}};runOnUiThread{result.text=rows.joinToString("\n").ifEmpty{"Нет неудачных попыток"}}}.start()}});root.addView(back);pause.isEnabled=false
   start.setOnClickListener{
    if(batchRunning)return@setOnClickListener
    batchRunning=true;batchStop=false;start.isEnabled=false;back.isEnabled=false;pause.isEnabled=true
@@ -134,7 +134,7 @@ class MainActivity:Activity(){
     try{
      for(song in items){
       if(batchStop)break
-      if(store.get(song.id)!=null){skipped++;processed++;continue}
+      if(store.get(song.id)!=null&&store.mood(song.id)!=null){skipped++;processed++;continue}
       when(store.state(song.id)){"missing"->{missing++;processed++;continue};"error"->{failed++;processed++;continue}}
       attempted++
       runOnUiThread{status.text="Обработано: "+processed+"/"+items.size+"\nНовых: "+saved+" • Из базы: "+skipped+" • Ошибок: "+failed+" • Нет превью: "+missing+"\nОсталось примерно: "+(((android.os.SystemClock.elapsedRealtime()-started)/1000.0/attempted)*(items.size-processed)/60).toInt()+" мин.\n"+song.title+" — "+song.artist;progress.progress=processed}
@@ -143,8 +143,8 @@ class MainActivity:Activity(){
        val url=try{api.preview(song.id)}catch(e:Exception){lastError="Яндекс: "+e.javaClass.simpleName;null}
        if(url!=null){file=java.io.File.createTempFile("batch_",".audio",cacheDir);api.downloadPreview(url,file)}
        else{val dz=DeezerPreview.find(song){};if(dz!=null){file=java.io.File.createTempFile("batch_",".mp3",cacheDir);DeezerPreview.download(dz,file)}}
-       if(file!=null)AudioLab.analyze(this,android.net.Uri.fromFile(file)){store.put(song,it)}
-       if(store.get(song.id)!=null){saved++;consecutive=0}else if(file==null){missing++;store.mark(song.id,"missing");consecutive=0}else{failed++;store.mark(song.id,"error");lastError="Ошибка декодирования / нейроанализа";consecutive++}
+       if(file!=null)AudioLab.analyze(this,android.net.Uri.fromFile(file),{store.putMood(song.id,it)}){store.put(song,it)}
+       if(store.get(song.id)!=null&&store.mood(song.id)!=null){saved++;consecutive=0}else if(file==null){missing++;store.mark(song.id,"missing");consecutive=0}else{failed++;store.mark(song.id,"error");lastError="Ошибка декодирования / нейроанализа";consecutive++}
       }catch(e:Exception){failed++;consecutive++;lastError=e.message?.take(120)?:e.javaClass.simpleName;store.mark(song.id,"error")}finally{file?.delete()}
       processed++
       if(consecutive>=10){batchStop=true;break}
@@ -164,6 +164,7 @@ class MainActivity:Activity(){
   Thread{
    val store=FeatureStore(this,lib.uid.toString())
    val vectors=(lib.likes+lib.lists.flatMap{it.songs}).distinctBy{it.id}.mapNotNull{s->store.get(s.id)?.let{s.id to it}}.toMap()
+   val moods=vectors.keys.mapNotNull{id->store.mood(id)?.let{id to it}}.toMap()
    val result=lib.lists.filter{it.error==null&&prefs.getBoolean(lib.uid.toString()+"_"+it.kind+"_enabled",false)}.map{p->
     val ids=p.songs.map{it.id}.toSet()
     val vs=ids.mapNotNull{vectors[it]}
@@ -171,11 +172,12 @@ class MainActivity:Activity(){
     else{
      val mean=DoubleArray(1280){i->vs.sumOf{it[i]}/vs.size}
      val norm=kotlin.math.sqrt(mean.sumOf{it*it})
-     val top=lib.likes.distinctBy{it.id}.filter{it.id !in ids}.mapNotNull{s->vectors[s.id]?.let{v->s to (0.4*(v.indices.sumOf{v[it]*mean[it]}/norm.coerceAtLeast(1e-9))+0.6*vs.map{other->v.indices.sumOf{v[it]*other[it]}}.sortedDescending().take(3).average())}}.filter{it.second>=0.55}.sortedByDescending{it.second}.take(10)
+     val ms=ids.mapNotNull{moods[it]};val mp=if(ms.size>=3)DoubleArray(5){i->ms.map{it[i]}.average()}else null
+     val top=lib.likes.distinctBy{it.id}.filter{it.id !in ids}.mapNotNull{s->vectors[s.id]?.let{v->val sound=(0.4*(v.indices.sumOf{v[it]*mean[it]}/norm.coerceAtLeast(1e-9))+0.6*vs.map{other->v.indices.sumOf{v[it]*other[it]}}.sortedDescending().take(3).average());val sm=moods[s.id];s to if(mp!=null&&sm!=null) (0.85*sound+0.15*(1-mp.indices.map{kotlin.math.abs(mp[it]-sm[it])}.average())) else sound}}.filter{it.second>=0.55}.sortedByDescending{it.second}.take(10)
      p.title+" • "+vs.size+"/"+ids.size+"\n"+top.joinToString("\n"){(s,score)->s.title+" — "+s.artist+" • "+String.format(java.util.Locale.US,"%.3f",score)}.ifEmpty{"Нет обработанных кандидатов"}
     }
    }.joinToString("\n\n")
-   runOnUiThread{status.text=result.ifEmpty{"Включи плейлисты в настройках."}+"\n\nЭкспериментальная близость: 40% средний профиль, 60% три ближайших трека. Порог 0.55. Плейлисты не изменяются."}
+   runOnUiThread{status.text=result.ifEmpty{"Включи плейлисты в настройках."}+"\n\nЭкспериментальная близость: 40% средний профиль, 60% три ближайших трека. При наличии настроения: 85% звучание, 15% настроение. Порог 0.55. Плейлисты не изменяются."}
   }.start()
  }
 }

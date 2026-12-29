@@ -16,9 +16,10 @@ class FeatureStore(context:Context,uid:String){
  companion object{
   @Volatile private var helper:SQLiteOpenHelper?=null
   @Synchronized private fun database(c:Context):SQLiteDatabase{
-   if(helper==null)helper=object:SQLiteOpenHelper(c,"music_features.db",null,1){
-    override fun onCreate(d:SQLiteDatabase){d.execSQL("CREATE TABLE features(account TEXT NOT NULL,k TEXT NOT NULL,name TEXT NOT NULL,v BLOB NOT NULL,PRIMARY KEY(account,k))");d.execSQL("CREATE TABLE attempts(account TEXT NOT NULL,k TEXT NOT NULL,state TEXT NOT NULL,PRIMARY KEY(account,k))")}
-    override fun onUpgrade(d:SQLiteDatabase,old:Int,new:Int){}
+   if(helper==null)helper=object:SQLiteOpenHelper(c,"music_features.db",null,2){
+    override fun onCreate(d:SQLiteDatabase){createMood(d);d.execSQL("CREATE TABLE features(account TEXT NOT NULL,k TEXT NOT NULL,name TEXT NOT NULL,v BLOB NOT NULL,PRIMARY KEY(account,k))");d.execSQL("CREATE TABLE attempts(account TEXT NOT NULL,k TEXT NOT NULL,state TEXT NOT NULL,PRIMARY KEY(account,k))")}
+    override fun onUpgrade(d:SQLiteDatabase,old:Int,new:Int){if(old<2)createMood(d)}
+    private fun createMood(d:SQLiteDatabase){d.execSQL("CREATE TABLE IF NOT EXISTS moods(account TEXT NOT NULL,k TEXT NOT NULL,v BLOB NOT NULL,PRIMARY KEY(account,k))")}
    }
    return helper!!.writableDatabase
   }
@@ -34,6 +35,8 @@ class FeatureStore(context:Context,uid:String){
    prefs.edit().putBoolean("_sqlite_migrated",true).commit()
   }
  }
+ fun mood(id:String):DoubleArray?=db.rawQuery("SELECT v FROM moods WHERE account=? AND k=?",arrayOf(account,key(id))).use{if(it.moveToFirst()){val b=ByteBuffer.wrap(it.getBlob(0)).order(ByteOrder.LITTLE_ENDIAN);DoubleArray(5){b.double}}else null}
+ fun putMood(id:String,v:DoubleArray){require(v.size==5&&v.all{it.isFinite()&&it in 0.0..1.0});val b=ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN);v.forEach{b.putDouble(it)};check(db.insertWithOnConflict("moods",null,ContentValues().apply{put("account",account);put("k",key(id));put("v",b.array())},SQLiteDatabase.CONFLICT_REPLACE)>=0)}
  fun get(id:String):DoubleArray?=db.rawQuery("SELECT v FROM features WHERE account=? AND k=?",arrayOf(account,key(id))).use{if(it.moveToFirst())unpack(it.getBlob(0)) else null}
  fun put(song:Song,v:DoubleArray){insert(key(song.id),song.title+" — "+song.artist,v);mark(song.id,"saved")}
  fun mark(id:String,state:String){db.insertWithOnConflict("attempts",null,ContentValues().apply{put("account",account);put("k",key(id));put("state",state)},SQLiteDatabase.CONFLICT_REPLACE)}
@@ -43,6 +46,6 @@ class FeatureStore(context:Context,uid:String){
  fun report(id:String,v:DoubleArray):String{
   val matches=mutableListOf<Pair<String,Double>>();var count=0
   db.rawQuery("SELECT k,name,v FROM features WHERE account=?",arrayOf(account)).use{while(it.moveToNext()){count++;if(it.getString(0)!=key(id)){val other=unpack(it.getBlob(2));matches.add(it.getString(1) to v.indices.sumOf{v[it]*other[it]}.coerceIn(-1.0,1.0))}}}
-  return "Локальная база: "+count+" треков\nВектор сохранён (1280 признаков).\n\nПохожие по звучанию:\n"+matches.sortedByDescending{it.second}.take(10).joinToString("\n"){it.first+" • "+String.format(Locale.US,"%.3f",it.second)}.ifEmpty{"Проанализируй ещё один трек."}+"\n\nКосинусная близость: от -1 до 1."
+  return (mood(id)?.let{Mood.report(it)}?:"Настроение ещё не рассчитано.")+"\n\nЛокальная база: "+count+" треков\nВектор сохранён (1280 признаков).\n\nПохожие по звучанию:\n"+matches.sortedByDescending{it.second}.take(10).joinToString("\n"){it.first+" • "+String.format(Locale.US,"%.3f",it.second)}.ifEmpty{"Проанализируй ещё один трек."}+"\n\nКосинусная близость: от -1 до 1."
  }
 }

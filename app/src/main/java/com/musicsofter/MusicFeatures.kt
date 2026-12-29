@@ -8,7 +8,7 @@ import kotlin.math.*
 object MusicFeatures {
  private fun mel(h:Double)=if(h<1000) h/ (200.0/3) else 15+ln(h/1000)/(ln(6.4)/27)
  private fun hz(m:Double)=if(m<15) m*(200.0/3) else 1000*exp((m-15)*ln(6.4)/27)
- fun analyze(context:Context,pcm:FloatArray,rate:Int,onVector:((DoubleArray)->Unit)?=null):String {
+ fun analyze(context:Context,pcm:FloatArray,rate:Int,onVector:((DoubleArray)->Unit)?=null,onMood:((DoubleArray)->Unit)?=null):String {
   val start=System.nanoTime()
   val samples=FloatArray((pcm.size.toLong()*16000/rate).toInt()){i->
    val a=i*rate.toDouble()/16000;val j=a.toInt().coerceAtMost(pcm.lastIndex)
@@ -41,9 +41,10 @@ object MusicFeatures {
    val idx=(0 until engine.outputTensorCount).first{engine.getOutputTensor(it).shape().last()==1280}
    val b=out[idx] as ByteBuffer;b.rewind()
    val mean=DoubleArray(1280)
-   repeat(patches){for(j in mean.indices){val v=b.float;check(v.isFinite());mean[j]+=v/patches}}
+   val raw=Array(patches){FloatArray(1280){j->val v=b.float;check(v.isFinite());mean[j]+=v/patches;v}}
    val norm=sqrt(mean.sumOf{it*it});require(norm>1e-9);onVector?.invoke(DoubleArray(1280){mean[it]/norm})
-   return "Discogs-EffNet • экспериментальный анализ\nФрагментов: "+patches+"\nПризнаков: 1280\nНорма вектора: "+String.format(java.util.Locale.US,"%.4f",norm)+"\nПервые 8 признаков: "+mean.take(8).joinToString(", "){String.format(java.util.Locale.US,"%.3f",it)}+"\nВремя: "+((System.nanoTime()-start)/1000000)+" мс\nОкно сверено на тестовых сигналах; полная обработка ещё проверяется."
+   val mood=try{Mood.analyze(context,raw).also{onMood?.invoke(it)}.let{Mood.report(it)}}catch(e:Exception){"Ошибка оценки настроения: "+e.javaClass.simpleName}
+   return mood+"\n\n"+"Discogs-EffNet • экспериментальный анализ\nФрагментов: "+patches+"\nПризнаков: 1280\nНорма вектора: "+String.format(java.util.Locale.US,"%.4f",norm)+"\nПервые 8 признаков: "+mean.take(8).joinToString(", "){String.format(java.util.Locale.US,"%.3f",it)}+"\nВремя: "+((System.nanoTime()-start)/1000000)+" мс\nОкно сверено на тестовых сигналах; полная обработка ещё проверяется."
   }
  }
 }

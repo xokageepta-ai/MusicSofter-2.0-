@@ -24,6 +24,12 @@ jobs:
           run-id: 52016474851
           github-token: ${{ github.token }}
           path: app/src/main/assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: mood-heads
+          run-id: 52613300610
+          github-token: ${{ github.token }}
+          path: app/src/main/assets/mood
       - name: Restore signing key
         env:
           KEYSTORE_B64: ${{ secrets.MUSICSOFTER_KEYSTORE }}

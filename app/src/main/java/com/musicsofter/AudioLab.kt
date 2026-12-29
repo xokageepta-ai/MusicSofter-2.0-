@@ -7,7 +7,7 @@ import android.media.MediaFormat
 import java.nio.ByteOrder
 import kotlin.math.*
 object AudioLab{
- fun analyze(context:Context,uri:Uri,onVector:((DoubleArray)->Unit)?=null):String{
+ fun analyze(context:Context,uri:Uri,onMood:((DoubleArray)->Unit)?=null,onVector:((DoubleArray)->Unit)?=null):String{
  val ex=MediaExtractor();var decoder:MediaCodec?=null
  try{
  ex.setDataSource(context,uri,null)
@@ -31,7 +31,7 @@ object AudioLab{
  val onset=envelope.zipWithNext{a,b->max(0.0,b-a)};val mean=onset.average();var best=0.0;var lag=0
  if(onset.size>500&&mean>1e-6){for(k in 33..100){var xy=0.0;var xx=0.0;var yy=0.0;for(i in k until onset.size){val a=onset[i]-mean;val b=onset[i-k]-mean;xy+=a*b;xx+=a*a;yy+=b*b};val score=xy/sqrt(max(1e-12,xx*yy));if(score>best){best=score;lag=k}}}
  val tempo=if(best>0.25&&lag>0)(6000.0/lag).roundToInt().toString()+" уд/мин (приблизительно)" else "Не определён"
- val neural=try{MusicFeatures.analyze(context,pcm.copyOf(frames.toInt().coerceAtMost(pcm.size)),rate,onVector)}catch(e:Exception){"Ошибка нейроанализа: "+e.message}
+ val neural=try{MusicFeatures.analyze(context,pcm.copyOf(frames.toInt().coerceAtMost(pcm.size)),rate,onVector,onMood)}catch(e:Exception){"Ошибка нейроанализа: "+e.message}
  return "Обработано: "+(frames/rate)+" сек.\nТемп: "+tempo+"\nСредний уровень: "+(20*log10(max(rms,1e-9))).roundToInt()+" дБFS\nПиковый уровень: "+(20*log10(max(peak,1e-9))).roundToInt()+" дБFS\nДоля энергии низких частот (оценка): "+bass.roundToInt()+"%\n\nЭто измерения сигнала, не оценка настроения. Анализ локальный; файл не отправляется в сеть.\n\n"+neural
  }finally{try{decoder?.release()}finally{ex.release()}}
  }
