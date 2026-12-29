@@ -25,7 +25,10 @@ class MainActivity:Activity(){
  private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
  private fun shape(color:Int)=GradientDrawable().apply{setColor(color);cornerRadius=dp(14).toFloat()}
  private fun label(s:String,size:Float=16f)=TextView(this).apply{text=s;textSize=size;setTextColor(Color.WHITE);setPadding(dp(4),dp(8),dp(4),dp(8))}
- private fun action(s:String,run:()->Unit)=Button(this).apply{text=s;isAllCaps=false;setTextColor(bg);background=shape(accent);setPadding(dp(12),dp(10),dp(12),dp(10));setOnClickListener{run()};layoutParams=LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)}}
+ private var backAction:(()->Unit)?=null
+ @Suppress("DEPRECATION")
+ override fun onBackPressed(){if(playbackDialog!=null){stopPreview();return};val back=backAction;if(back!=null){back();return};android.app.AlertDialog.Builder(this).setMessage("Выйти из приложения?").setNegativeButton("Отмена",null).setPositiveButton("Выйти"){_,_->finish()}.show()}
+ private fun action(s:String,run:()->Unit)=Button(this).apply{if(s=="Назад"||s=="На главную"||s=="Отмена")backAction=run;text=s;isAllCaps=false;setTextColor(bg);background=shape(accent);setPadding(dp(12),dp(10),dp(12),dp(10));setOnClickListener{run()};layoutParams=LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)}}
  private var playbackGeneration=0
  private var player:android.media.MediaPlayer?=null
  private var previewFile:java.io.File?=null
@@ -74,12 +77,12 @@ class MainActivity:Activity(){
    }catch(e:Exception){runOnUiThread{if(gen==playbackGeneration)status.text="Ошибка загрузки: "+e.javaClass.simpleName}}finally{file?.delete()}
   }.start()
  }
- private fun screen(title:String){stopPreview();root.removeAllViews();root.addView(label("Music Softer 2.0",26f).apply{setTypeface(null,Typeface.BOLD)});root.addView(label(title,18f))}
+ private fun screen(title:String){backAction=null;stopPreview();root.removeAllViews();root.addView(label("Music Softer 2.0",26f).apply{setTypeface(null,Typeface.BOLD)});root.addView(label(title,18f))}
  override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);vault=Vault(this);root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(16),dp(16),dp(16));setBackgroundColor(bg)}
  setContentView(ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true;addView(root)})
  home()
  }
- private fun home(){screen("0.18 • Черновики");val lib=library
+ private fun home(){screen("0.19 • Навигация и поиск");val lib=library
  if(lib!=null){root.addView(label("Любимые: "+lib.likes.size+" / "+lib.total+"   •   Плейлисты: "+lib.lists.size,20f));root.addView(action("Любимые треки"){songs("Любимые треки",lib.likes){home()}});root.addView(action("Плейлисты и настройки"){playlists(lib)});root.addView(action("Предварительная сортировка"){preview(lib)});root.addView(action("Массовый анализ"){batch(lib)});root.addView(action("Профили плейлистов"){profiles(lib)});root.addView(action("Предложить новые плейлисты"){ideas(lib)})}
  root.addView(action("Проверить нейросеть"){screen("Тест Discogs-EffNet");val status=label("Вычисление…");root.addView(status);root.addView(action("На главную"){home()});Thread{try{val report=NeuralProbe.run(this);runOnUiThread{status.text=report}}catch(e:Throwable){runOnUiThread{status.text="Ошибка: "+e.javaClass.simpleName+": "+e.message}}}.start()});root.addView(action("Анализ аудиофайла"){startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{type="audio/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)},42)});val saved=vault.read()
  if(saved!=null){root.addView(action("Синхронизировать коллекцию"){sync(saved)});root.addView(action("Выйти из аккаунта"){generation++;busy=false;vault.clear();library=null;home()})}
@@ -161,7 +164,7 @@ class MainActivity:Activity(){
  override fun onStop(){stopPreview();super.onStop()}
  override fun onDestroy(){stopPreview();batchStop=true;super.onDestroy()}
  private fun batch(lib:Library){
-  if(batchRunning)return
+  if(batchRunning){android.widget.Toast.makeText(this,"Анализ уже выполняется",android.widget.Toast.LENGTH_SHORT).show();return}
   val token=vault.read()?:return
   val store=FeatureStore(this,lib.uid.toString())
   val items=(lib.lists.filter{it.error==null&&prefs.getBoolean(lib.uid.toString()+"_"+it.kind+"_enabled",true)}.flatMap{it.songs}+lib.likes).distinctBy{it.id}
@@ -171,11 +174,11 @@ class MainActivity:Activity(){
   val progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=items.size};root.addView(progress)
   val start=action("Начать / продолжить"){}
   val pause=action("Пауза после текущего трека"){batchStop=true;status.text="Остановка после текущего трека…"}
-  val back=action("На главную"){if(!batchRunning)home()}
+  val back=action("На главную"){home()}
   val retry=action("Повторить недоступные и ошибки"){if(!batchRunning){store.retry();status.text="Неудачные попытки сброшены. Нажми продолжить."}};root.addView(start);root.addView(pause);root.addView(retry);root.addView(action("Недоступные треки"){if(!batchRunning){screen("Недоступные треки");root.addView(action("Назад"){batch(lib)});val result=label("Загрузка…");root.addView(result);Thread{val rows=items.mapNotNull{s->if(store.get(s.id)!=null&&store.mood(s.id)!=null)null else when(store.state(s.id)){"missing"->"Нет превью: "+s.title+" — "+s.artist;"error"->"Ошибка: "+s.title+" — "+s.artist;else->null}};runOnUiThread{result.text=rows.joinToString("\n").ifEmpty{"Нет неудачных попыток"}}}.start()}});root.addView(back);pause.isEnabled=false
   start.setOnClickListener{
    if(batchRunning)return@setOnClickListener
-   batchRunning=true;batchStop=false;start.isEnabled=false;back.isEnabled=false;pause.isEnabled=true
+   batchRunning=true;batchStop=false;start.isEnabled=false;back.isEnabled=true;pause.isEnabled=true
    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
    Thread{
     var saved=0;var updated=0;var skipped=0;var failed=0;var missing=0;var processed=0;var consecutive=0;var attempted=0;val started=android.os.SystemClock.elapsedRealtime();var lastError=""

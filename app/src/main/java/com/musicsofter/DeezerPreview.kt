@@ -7,7 +7,11 @@ import org.json.JSONObject
 import java.util.Locale
 object DeezerPreview{
  private fun norm(s:String)=s.lowercase(Locale.ROOT).replace('ё','е').replace(Regex("[^\\p{L}\\p{N}]"),"")
- fun find(song:Song,report:(String)->Unit):String? = search(song,report,song.artist+" "+song.title) ?: search(song,report,song.title+" "+song.artist)
+ fun find(song:Song,report:(String)->Unit):String? {
+ val queries=listOf(song.artist+" "+song.title,song.title+" "+song.artist,song.title,song.artist).map{it.trim()}.filter{it.isNotEmpty()}.distinct()
+ for(q in queries){val found=search(song,report,q);if(found!=null)return found}
+ return null
+ }
  private fun search(song:Song,report:(String)->Unit,query:String):String?{
  val term=URLEncoder.encode(query,"UTF-8")
  val c=URL("https://api.deezer.com/search?limit=25&q="+term).openConnection() as HttpsURLConnection
