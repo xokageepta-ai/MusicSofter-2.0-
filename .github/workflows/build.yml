@@ -24,7 +24,26 @@ jobs:
           run-id: 52016474851
           github-token: ${{ github.token }}
           path: app/src/main/assets
-      - run: gradle :app:assembleDebug --no-daemon
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.MUSICSOFTER_KEYSTORE }}
+        run: |
+          set -eu
+          umask 077
+          test -n "$KEYSTORE_B64"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/musicsofter.p12"
+      - name: Build signed APK
+        env:
+          MUSICSOFTER_KEYSTORE_PATH: ${{ runner.temp }}/musicsofter.p12
+          MUSICSOFTER_PASSWORD: ${{ secrets.MUSICSOFTER_PASSWORD }}
+        run: |
+          test -n "$MUSICSOFTER_PASSWORD"
+          gradle :app:assembleDebug --no-daemon
+      - name: Verify APK signature
+        run: "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/musicsofter.p12"
       - uses: actions/upload-artifact@v4
         with:
           name: music-softer-debug
