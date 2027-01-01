@@ -2,8 +2,9 @@ package com.musicsofter
 import kotlin.math.*
 import java.util.Locale
 object PlaylistIdeas {
+ private val whitespace = Regex("\\s+")
  fun identity(s:Song)=identity(s.title+" — "+s.artist)
- fun identity(s:String)=s.lowercase(Locale.ROOT).replace('ё','е').trim().replace(Regex("\\s+")," ")
+ fun identity(s:String)=s.lowercase(Locale.ROOT).replace('ё','е').trim().replace(whitespace," ")
  data class Track(val song:Song,val v:DoubleArray,val mood:DoubleArray?)
  data class Idea(val name:String,val description:String,val tracks:List<Track>,val similarity:Double)
  private class Group(val tracks:MutableList<Track>,val sum:DoubleArray)

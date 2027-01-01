@@ -5,7 +5,12 @@ import java.net.URLEncoder
 import javax.net.ssl.HttpsURLConnection
 data class Song(val id:String,val title:String,val artist:String,val genre:String)
 data class MusicList(val kind:String,val title:String,val description:String,val songs:List<Song>,val error:String?=null)
-data class Library(val uid:Long,val likes:List<Song>,val lists:List<MusicList>,val total:Int)
+data class Library(val uid:Long,val likes:List<Song>,val lists:List<MusicList>,val total:Int) {
+ // Build once on the sync thread. A different release may appear first after refresh.
+ val duplicateReleases = likes.filter { it.id.isNotBlank() }
+  .groupBy({ PlaylistIdeas.identity(it) }, { it.id })
+  .filterValues { it.size > 1 }.mapValues { it.value.toSet() }
+}
 class MusicApi(private val token:String){
  private fun request(path:String,body:String?=null):Any{
  val c=URL("https://api.music.yandex.net/$path").openConnection() as HttpsURLConnection

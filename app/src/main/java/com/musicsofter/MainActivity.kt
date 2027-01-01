@@ -82,8 +82,8 @@ class MainActivity:Activity(){
  setContentView(ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true;addView(root)})
  home()
  }
- private fun home(){screen("0.19 • Навигация и поиск");val lib=library
- if(lib!=null){root.addView(label("Любимые: "+lib.likes.size+" / "+lib.total+"   •   Плейлисты: "+lib.lists.size,20f));root.addView(action("Любимые треки"){songs("Любимые треки",lib.likes){home()}});root.addView(action("Плейлисты и настройки"){playlists(lib)});root.addView(action("Предварительная сортировка"){preview(lib)});root.addView(action("Массовый анализ"){batch(lib)});root.addView(action("Профили плейлистов"){profiles(lib)});root.addView(action("Предложить новые плейлисты"){ideas(lib)})}
+ private fun home(){screen("0.20 • План сортировки");val lib=library
+ if(lib!=null){root.addView(label("Любимые: "+lib.likes.size+" / "+lib.total+"   •   Плейлисты: "+lib.lists.size,20f));root.addView(action("Любимые треки"){songs("Любимые треки",lib.likes){home()}});root.addView(action("Плейлисты и настройки"){playlists(lib)});root.addView(action("Предварительная сортировка"){preview(lib)});root.addView(planButton(lib));root.addView(action("Массовый анализ"){batch(lib)});root.addView(action("Профили плейлистов"){profiles(lib)});root.addView(action("Предложить новые плейлисты"){ideas(lib)})}
  root.addView(action("Проверить нейросеть"){screen("Тест Discogs-EffNet");val status=label("Вычисление…");root.addView(status);root.addView(action("На главную"){home()});Thread{try{val report=NeuralProbe.run(this);runOnUiThread{status.text=report}}catch(e:Throwable){runOnUiThread{status.text="Ошибка: "+e.javaClass.simpleName+": "+e.message}}}.start()});root.addView(action("Анализ аудиофайла"){startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{type="audio/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)},42)});val saved=vault.read()
  if(saved!=null){root.addView(action("Синхронизировать коллекцию"){sync(saved)});root.addView(action("Выйти из аккаунта"){generation++;busy=false;vault.clear();library=null;home()})}
  else{val input=EditText(this).apply{hint="OAuth-токен";inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD;isSaveEnabled=false;setSingleLine(true)};root.addView(input);root.addView(action("Подключить Яндекс Музыку"){val key=input.text.toString().trim();if(key.isNotBlank()){(getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken,0);input.text.clear();sync(key)}})}
@@ -94,7 +94,7 @@ class MainActivity:Activity(){
  runOnUiThread{if(g==generation){busy=false;library=result;if(!prefs.getBoolean(result.uid.toString()+"_auto_enabled_v17",false)){val edit=prefs.edit();result.lists.forEach{edit.putBoolean(result.uid.toString()+"_"+it.kind+"_enabled",true)};edit.putBoolean(result.uid.toString()+"_auto_enabled_v17",true).apply()};try{vault.save(key)}catch(e:Exception){Toast.makeText(this,"Не удалось сохранить токен",Toast.LENGTH_LONG).show()};home()}}
  }catch(e:Exception){runOnUiThread{if(g==generation){busy=false;status.text="Ошибка синхронизации: "+(if(e is IllegalStateException)e.message else e.javaClass.simpleName);root.addView(action("Назад"){home()})}}}}.start()
  }
- private fun playlists(lib:Library){screen("Плейлисты");root.addView(action("На главную"){home()});for(p in lib.lists){root.addView(action(p.title+" • "+p.songs.size+" треков"+(if(p.error!=null)" ⚠" else "")){details(lib,p)})}}
+ private fun playlists(lib:Library){screen("Плейлисты");root.addView(action("На главную"){home()});for(p in lib.lists){root.addView(action(lib.displayTitle(p)+" • "+p.songs.size+" треков"+(if(p.error!=null)" ⚠" else "")){details(lib,p)})}}
  private fun details(lib:Library,p:MusicList){screen(p.title);root.addView(action("Назад"){playlists(lib)});val key=lib.uid.toString()+"_"+p.kind
  val enabled=Switch(this).apply{text="Участвует в сортировке";setTextColor(Color.WHITE);isChecked=prefs.getBoolean(key+"_enabled",true);setOnCheckedChangeListener{_,v->prefs.edit().putBoolean(key+"_enabled",v).apply()}};root.addView(enabled)
  root.addView(label("Описание атмосферы (локальное)"));val desc=EditText(this).apply{setText(prefs.getString(key+"_desc",p.description));hint="Какие треки сюда подходят?"};root.addView(desc)
@@ -109,21 +109,128 @@ class MainActivity:Activity(){
  search.addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){page=0;render()};override fun afterTextChanged(s:Editable?){} });render()
  }
 
+ private fun activePlaylists(lib: Library) = lib.lists.filter {
+  it.error == null && it.kind.isNotBlank() && prefs.getBoolean("${lib.uid}_${it.kind}_enabled", true)
+ }
+
+ private fun openPlan(lib: Library): SortPlan {
+  val storage = getSharedPreferences("sort_plan_${lib.uid}", MODE_PRIVATE)
+  return SortPlan(
+   duplicateReleases = lib.duplicateReleases,
+   read = { storage.getStringSet(it, emptySet()).orEmpty() },
+   write = { kind, ids ->
+    val edit = storage.edit()
+    if (ids.isEmpty()) edit.remove(kind) else edit.putStringSet(kind, ids)
+    edit.apply()
+   }
+  )
+ }
+
+ private fun planCheck(plan: SortPlan, playlist: MusicList, song: Song, caption: String) =
+  CheckBox(this).apply {
+   text = caption
+   setTextColor(Color.WHITE)
+   minHeight = dp(48)
+   isChecked = plan.selected(playlist.kind, song)
+   setOnCheckedChangeListener { _, checked -> plan.select(playlist.kind, song, checked) }
+  }
+
+ private fun planButton(lib: Library) = action("План сортировки") { showPlan(lib) }
+
+ private fun showPlan(lib: Library) {
+  screen("План сортировки")
+  root.addView(action("На главную") { home() })
+  val status = label("Проверяю состав плейлистов…")
+  root.addView(status)
+  val plan = openPlan(lib)
+  val active = activePlaylists(lib)
+  Thread {
+   val groups = plan.groups(lib.likes, active)
+   runOnUiThread {
+    if (isDestroyed || status.parent != root) return@runOnUiThread
+    status.text = if (groups.isEmpty()) {
+     "Пока нечего добавить. Отметь треки в предварительной сортировке или в профилях плейлистов."
+    } else {
+     "К добавлению: ${groups.sumOf { it.songs.size }} • Плейлистов: ${groups.size}"
+    }
+    root.addView(label("План хранится на телефоне. Треки, которые уже есть в плейлисте, скрыты. Отключённые и не полностью загруженные плейлисты тоже скрыты.", 14f))
+    for (group in groups) {
+     val title = lib.displayTitle(group.playlist)
+     root.addView(action("$title • ${group.songs.size}") { planDetails(lib, plan, group, title) })
+    }
+    root.addView(action("Предварительная сортировка") { preview(lib) })
+    root.addView(action("Профили плейлистов") { profiles(lib) })
+   }
+  }.start()
+ }
+
+ private fun planDetails(lib: Library, plan: SortPlan, group: SortPlan.Group, title: String) {
+  screen(title)
+  root.addView(action("Назад") { showPlan(lib) })
+  val songs = group.songs.toMutableList()
+  val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+  root.addView(body)
+  var page = 0
+  fun render() {
+   body.removeAllViews()
+   val last = songs.lastIndex / 20
+   page = page.coerceIn(0, last)
+   body.addView(label("К добавлению: ${songs.size} • Страница ${page + 1} / ${last + 1}"))
+   val visible = songs.drop(page * 20).take(20)
+   val text = group.copy(songs = songs).copyText(title)
+   // Keep the clipboard transaction well below Android's Binder size limit.
+   val whole = text.length <= 100_000
+   body.addView(action(if (whole) "Скопировать список со ссылками" else "Скопировать эту страницу") {
+    val clip = if (whole) text else group.copy(songs = visible).copyText(title)
+    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    clipboard.setPrimaryClip(android.content.ClipData.newPlainText(title, clip))
+    Toast.makeText(this, "Скопировано", Toast.LENGTH_SHORT).show()
+   })
+   for (song in visible) {
+    body.addView(action("▶ ${song.title} — ${song.artist}") { listen(song) })
+    body.addView(action("Убрать из плана") {
+     plan.select(group.playlist.kind, song, false)
+     songs.remove(song)
+     if (songs.isEmpty()) showPlan(lib) else render()
+    }.apply { background = shape(panel); setTextColor(Color.WHITE) })
+   }
+   if (page > 0) body.addView(action("Предыдущая страница") { page--; render() })
+   if (page < last) body.addView(action("Далее") { page++; render() })
+  }
+  render()
+ }
+
  private fun preview(lib:Library){
- val rules=lib.lists.filter{it.error==null&&prefs.getBoolean(lib.uid.toString()+"_"+it.kind+"_enabled",true)}.map{Rule(it,prefs.getString(lib.uid.toString()+"_"+it.kind+"_desc",it.description).orEmpty())}
+ val rules=activePlaylists(lib).map{Rule(it,prefs.getString(lib.uid.toString()+"_"+it.kind+"_desc",it.description).orEmpty())}
  screen("Предварительная сортировка");root.addView(action("На главную"){home()})
  if(rules.isEmpty()){root.addView(label("Включи нужные плейлисты в настройках."));root.addView(action("Настроить плейлисты"){playlists(lib)});return}
  val status=label("Анализ…");root.addView(status);val gen=++generation
- Thread{val results=Sorter.analyze(lib.likes,rules);runOnUiThread{if(gen==generation&&status.parent==root){showResults(results)}}}.start()
+ Thread{val results=Sorter.analyze(lib.likes,rules);runOnUiThread{if(gen==generation&&status.parent==root){showResults(lib,results)}}}.start()
  }
- private fun showResults(results:List<Suggestion>){
+ private fun showResults(lib:Library,results:List<Suggestion>){
+ val plan=openPlan(lib)
  screen("Результаты анализа");root.addView(action("На главную"){home()})
  root.addView(label("Проанализировано: "+results.size+" • Сильные совпадения: "+results.count{it.matches.any{m->m.score>=75}}+" • Без предложений: "+results.count{it.matches.isEmpty()}))
- root.addView(label("Баллы — эвристика, не вероятность. Плейлисты не изменяются.",14f))
+ root.addView(label("Отметь плейлисты для каждого трека. Баллы — ориентир. Выбор сохраняется только на телефоне.",14f))
+ root.addView(planButton(lib))
  val filter=Spinner(this);filter.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("Все предложения","Сильные совпадения","Требуют проверки","Без предложений"));root.addView(filter)
  val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};root.addView(body);var page=0
  fun render(){val rows=results.filter{when(filter.selectedItemPosition){1->it.matches.any{m->m.score>=75};2->it.matches.isNotEmpty()&&it.matches.none{m->m.score>=75};3->it.matches.isEmpty();else->it.matches.isNotEmpty()}};body.removeAllViews();val max=((rows.size-1).coerceAtLeast(0))/20;page=page.coerceIn(0,max);body.addView(label("Найдено: "+rows.size+" • "+(page+1)+"/"+(max+1)))
- for(r in rows.drop(page*20).take(20)){body.addView(label(r.song.title+" — "+r.song.artist+"\n"+r.matches.joinToString("\n"){it.title+": "+it.score+" баллов • "+it.reason}.ifEmpty{"Недостаточно данных"}).apply{background=shape(panel)});body.addView(action("▶ Прослушать"){listen(r.song)})}
+ for (r in rows.drop(page*20).take(20)) {
+  val card = LinearLayout(this).apply {
+   orientation = LinearLayout.VERTICAL
+   background = shape(panel)
+   setPadding(dp(10), dp(6), dp(10), dp(6))
+   layoutParams = LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = dp(12) }
+  }
+  card.addView(action("▶ ${r.song.title} — ${r.song.artist}") { listen(r.song) })
+  if (r.matches.isEmpty()) card.addView(label("Недостаточно данных"))
+  for (m in r.matches) {
+   card.addView(planCheck(plan, m.playlist, r.song,
+    "${lib.displayTitle(m.playlist)} • ${m.score} баллов\n${m.reason}"))
+  }
+  body.addView(card)
+ }
  if(page>0)body.addView(action("Назад по списку"){page--;render()});if(page<max)body.addView(action("Далее"){page++;render()})}
  filter.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{override fun onItemSelected(p:android.widget.AdapterView<*>?,v:View?,position:Int,id:Long){page=0;render()};override fun onNothingSelected(p:android.widget.AdapterView<*>?){} };render()
  }
@@ -167,7 +274,7 @@ class MainActivity:Activity(){
   if(batchRunning){android.widget.Toast.makeText(this,"Анализ уже выполняется",android.widget.Toast.LENGTH_SHORT).show();return}
   val token=vault.read()?:return
   val store=FeatureStore(this,lib.uid.toString())
-  val items=(lib.lists.filter{it.error==null&&prefs.getBoolean(lib.uid.toString()+"_"+it.kind+"_enabled",true)}.flatMap{it.songs}+lib.likes).distinctBy{it.id}
+  val items=(activePlaylists(lib).flatMap{it.songs}+lib.likes).distinctBy{it.id}
   screen("Массовый анализ")
   val status=label("Всего: "+items.size+" • Сначала выбранные плейлисты")
   root.addView(status)
@@ -251,29 +358,55 @@ class MainActivity:Activity(){
    }
   }catch(e:Exception){runOnUiThread{status.text="Ошибка группировки: "+e.javaClass.simpleName}}}.start()
  }
- private fun profiles(lib:Library){
+ private fun profiles(lib: Library) {
   screen("Профили плейлистов")
-  root.addView(action("На главную"){home()})
-  val status=label("Расчёт…");root.addView(status)
-  Thread{
-   val store=FeatureStore(this,lib.uid.toString())
-   val vectors=(lib.likes+lib.lists.flatMap{it.songs}).distinctBy{it.id}.mapNotNull{s->store.get(s.id)?.let{s.id to it}}.toMap()
-   val moods=vectors.keys.mapNotNull{id->store.mood(id)?.let{id to it}}.toMap()
-   val playbackRows=mutableListOf<Pair<Song,String>>()
-   val result=lib.lists.filter{it.error==null&&prefs.getBoolean(lib.uid.toString()+"_"+it.kind+"_enabled",true)}.map{p->
-    val ids=p.songs.distinctBy{PlaylistIdeas.identity(it)}.map{it.id}.toSet()
-    val vs=ids.mapNotNull{vectors[it]}
-    if(vs.size<3)p.title+" • "+vs.size+"/"+ids.size+"\nНужно минимум 3 трека"
-    else{
-     val mean=DoubleArray(1280){i->vs.sumOf{it[i]}/vs.size}
-     val norm=kotlin.math.sqrt(mean.sumOf{it*it})
-     val ms=ids.mapNotNull{moods[it]};val mp=if(ms.size>=3)DoubleArray(5){i->ms.map{it[i]}.average()}else null
-     val top=lib.likes.distinctBy{PlaylistIdeas.identity(it)}.filter{it.id !in ids&&PlaylistIdeas.identity(it) !in p.songs.map{song->PlaylistIdeas.identity(song)}.toSet()}.mapNotNull{s->vectors[s.id]?.let{v->val sound=(0.4*(v.indices.sumOf{v[it]*mean[it]}/norm.coerceAtLeast(1e-9))+0.6*vs.map{other->v.indices.sumOf{v[it]*other[it]}}.sortedDescending().take(3).average());val sm=moods[s.id];s to if(mp!=null&&sm!=null) (0.85*sound+0.15*(1-mp.indices.map{kotlin.math.abs(mp[it]-sm[it])}.average())) else sound}}.filter{it.second>=0.55}.sortedByDescending{it.second}.take(10)
-     top.forEach{(song,score)->playbackRows.add(song to (p.title+" • "+String.format(java.util.Locale.US,"%.3f",score)))}
-     p.title+" • "+vs.size+"/"+ids.size+"\n"+top.joinToString("\n"){(s,score)->s.title+" — "+s.artist+" • "+String.format(java.util.Locale.US,"%.3f",score)}.ifEmpty{"Нет обработанных кандидатов"}
+  root.addView(action("На главную") { home() })
+  root.addView(planButton(lib))
+  val status = label("Расчёт…")
+  root.addView(status)
+  val active = activePlaylists(lib)
+  if (active.isEmpty()) {
+   status.text = "Включи плейлисты в настройках."
+   return
+  }
+  val plan = openPlan(lib)
+  Thread {
+   try {
+    val store = FeatureStore(this, lib.uid.toString())
+    val likes = uniqueLikes(lib.likes)
+    val vectors = (likes + active.flatMap { it.songs }).distinctBy { it.id }.mapNotNull { song ->
+     store.get(song.id)?.let { song.id to it }
+    }.toMap()
+    val moods = vectors.keys.mapNotNull { id -> store.mood(id)?.let { id to it } }.toMap()
+    val profiles = active.map { SoundProfile.build(it, likes, vectors, moods) }
+    runOnUiThread {
+     if (isDestroyed || status.parent != root) return@runOnUiThread
+     status.text = "Отметь треки для плана сортировки. Выбор сохраняется только на телефоне."
+     root.addView(label("Близость по звучанию: 40% средний профиль, 60% три ближайших трека. Если известно настроение, его вес — 15%. Порог: 0,55.", 14f))
+     for (profile in profiles) {
+      val p = profile.playlist
+      root.addView(label("${lib.displayTitle(p)} • ${profile.analyzed}/${profile.total}", 18f)
+       .apply { setTextColor(accent) })
+      if (profile.analyzed < SoundProfile.MIN_TRACKS) {
+       root.addView(label("Нужно проанализировать минимум 3 трека из плейлиста."))
+      } else if (profile.matches.isEmpty()) {
+       root.addView(label("Нет подходящих треков среди проанализированных."))
+      }
+      for ((song, score) in profile.matches) {
+       val row = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+       row.addView(action("▶") { listen(song) }.apply {
+        contentDescription = "Прослушать ${song.title}"
+       }, LinearLayout.LayoutParams(dp(54), -2))
+       val value = String.format(java.util.Locale("ru"), "%.3f", score)
+       row.addView(planCheck(plan, p, song, "${song.title} — ${song.artist} • $value"),
+        LinearLayout.LayoutParams(0, -2, 1f))
+       root.addView(row)
+      }
+     }
     }
-   }.joinToString("\n\n")
-   runOnUiThread{status.text=result.ifEmpty{"Включи плейлисты в настройках."}+"\n\nЭкспериментальная близость: 40% средний профиль, 60% три ближайших трека. При наличии настроения: 85% звучание, 15% настроение. Порог 0.55. Плейлисты не изменяются.";if(status.parent==root){root.addView(label("Прослушать рекомендации"));playbackRows.forEach{(song,info)->root.addView(action("▶ "+song.title+" — "+song.artist+"\n"+info){listen(song)})}}}
+   } catch (e: Exception) {
+    runOnUiThread { status.text = "Ошибка расчёта: " + e.javaClass.simpleName }
+   }
   }.start()
  }
 }
